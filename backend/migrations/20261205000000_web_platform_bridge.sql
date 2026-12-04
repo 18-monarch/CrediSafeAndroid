@@ -13,7 +13,7 @@ ALTER TABLE public.vehicles
   ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
   ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT 'ANDROID';
 
-CREATE INDEX IF NOT EXISTS idx_vehicles_user_external
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_user_external_unique
   ON public.vehicles(user_id, external_vehicle_id)
   WHERE external_vehicle_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_vehicles_user_primary
