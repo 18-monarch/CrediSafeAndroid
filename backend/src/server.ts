@@ -15,6 +15,10 @@ import { updateLiveTrip, endLiveTrip } from './sync/liveStore.js';
 dotenv.config();
 
 const app = express();
+
+// Render terminates inbound TLS at its load balancer and forwards X-Forwarded-* headers.
+// Trust exactly the single Render proxy hop; do not trust arbitrary forwarded chains.
+app.set('trust proxy', 1);
 const port = process.env.PORT || 3000;
 const server = createServer(app);
 
