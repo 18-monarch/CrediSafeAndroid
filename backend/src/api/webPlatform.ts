@@ -162,10 +162,11 @@ router.post('/link', async (req: AuthRequest, res) => {
         updated_at: new Date(),
       });
 
+      const existingPrimaryVehicle = await trx('vehicles')
+        .where({ user_id: userId, is_primary: true })
+        .first();
+
       for (const vehicle of vehicles as NonNullable<(typeof vehicles)[number]>[]) {
-        if (vehicle.isPrimary) {
-          await trx('vehicles').where({ user_id: userId }).update({ is_primary: false });
-        }
         const existingVehicle = await trx('vehicles').where({
           user_id: userId,
           external_vehicle_id: vehicle.externalVehicleId,
@@ -175,7 +176,10 @@ router.post('/link', async (req: AuthRequest, res) => {
           registration_number: vehicle.registrationNumber,
           make_model: vehicle.makeModel,
           vehicle_type: vehicle.vehicleType,
-          is_primary: vehicle.isPrimary,
+          is_primary: vehicle.isPrimary && (
+            !existingPrimaryVehicle ||
+            existingPrimaryVehicle.external_vehicle_id === vehicle.externalVehicleId
+          ),
           // User-entered website details are never represented as official verification.
           verification_status: 'UNVERIFIED',
           source_platform: 'WEBSITE_IMPORT',
