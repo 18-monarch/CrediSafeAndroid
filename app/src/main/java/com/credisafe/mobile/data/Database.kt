@@ -12,6 +12,13 @@ import java.util.UUID
 
 data class Vehicle(val id: String, val make: String, val model: String)
 
+data class VerifiedProgress(
+    val totalXp: Int = 0,
+    val totalPoints: Int = 0,
+    val verifiedTrips: Int = 0,
+    val bestSafetyScore: Int? = null,
+)
+
 class CrediSafeDb(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
@@ -524,6 +531,34 @@ class CrediSafeDb(context: Context) :
             roadMatchRatio = getDoubleOrNull(c, "road_match_ratio") ?: 0.0,
             syncStatus = getStringOrNull(c, "sync_status") ?: "PENDING",
         )
+    }
+
+    fun getVerifiedProgress(userId: String): VerifiedProgress {
+        if (userId.isBlank()) return VerifiedProgress()
+        readableDatabase.rawQuery(
+            """
+            SELECT
+                COALESCE(SUM(xp), 0) AS total_xp,
+                COALESCE(SUM(reward_points), 0) AS total_points,
+                COUNT(*) AS verified_trips,
+                MAX(safety_score) AS best_safety_score
+            FROM trips
+            WHERE user_id=? AND status='VALIDATED' AND sync_status='SYNCED'
+            """.trimIndent(),
+            arrayOf(userId),
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return VerifiedProgress()
+            return VerifiedProgress(
+                totalXp = cursor.getInt(cursor.getColumnIndexOrThrow("total_xp")),
+                totalPoints = cursor.getInt(cursor.getColumnIndexOrThrow("total_points")),
+                verifiedTrips = cursor.getInt(cursor.getColumnIndexOrThrow("verified_trips")),
+                bestSafetyScore = if (cursor.isNull(cursor.getColumnIndexOrThrow("best_safety_score"))) {
+                    null
+                } else {
+                    cursor.getInt(cursor.getColumnIndexOrThrow("best_safety_score"))
+                },
+            )
+        }
     }
 
     fun listTrips(userId: String): List<TripRecord> {
