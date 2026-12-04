@@ -727,7 +727,7 @@ private fun HomeScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: M
     var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
     var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
 
-    LaunchedEffect(telemetry.active, userId) {
+    LaunchedEffect(telemetry.active, telemetry.syncRevision, userId) {
         trips = userId?.let(db::listTrips).orEmpty()
         verifiedProgress = userId?.let(db::getVerifiedProgress)
             ?: com.credisafe.mobile.data.VerifiedProgress()
@@ -1559,7 +1559,7 @@ private fun ProfileScreen(
     var vehicles by remember { mutableStateOf(emptyList<Vehicle>()) }
     val compatibility = remember { CompatibilityChecker.check(context) }
 
-    LaunchedEffect(telemetry.active, auth.getUserId()) {
+    LaunchedEffect(telemetry.active, telemetry.syncRevision, auth.getUserId()) {
         val userId = auth.getUserId()
         verifiedProgress = userId?.let(db::getVerifiedProgress)
             ?: com.credisafe.mobile.data.VerifiedProgress()
