@@ -5,12 +5,10 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/publish-beta4-3.yml'
       - '.github/workflows/android-beta-release.yml'
       - 'gradle.properties'
       - 'app/build.gradle.kts'
       - 'app/src/main/**'
-      - 'backend/**'
       - 'scripts/verify-distribution.py'
       - 'README.md'
       - 'docs/DISTRIBUTION_V2_7.md'
