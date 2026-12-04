@@ -121,5 +121,5 @@ data class TripRecord(
     val roadMatchRatio: Double = 0.0,
     val syncStatus: String = "PENDING",
 ) {
-    val isAuthoritative: Boolean get() = syncStatus == "SYNCED"
+    val isAuthoritative: Boolean get() = syncStatus == "SYNCED" && status == "VALIDATED"
 }

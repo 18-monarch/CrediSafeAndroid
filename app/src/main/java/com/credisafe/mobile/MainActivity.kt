@@ -324,6 +324,10 @@ private fun CrediSafeApp() {
     val activity = context as MainActivity
     val auth = remember { AuthManager(context) }
     val telemetry by TripSession.state.collectAsState()
+    val localDb = remember { CrediSafeDb(context) }
+    LaunchedEffect(auth.getUserId(), telemetry.active) {
+        if (!telemetry.active) localDb.markAbandonedRecordingTrips(auth.getUserId())
+    }
     var tab by remember {
         mutableStateOf(
             if (!telemetry.active && (auth.getUserId() == null || !auth.hasSessionMaterial()))
@@ -422,10 +426,10 @@ private fun CrediSafeApp() {
                 label = "tab_change"
             ) { targetTab ->
                 when (targetTab) {
-                    Tab.HOME -> HomeScreen(Modifier, telemetry, activity) { tab = Tab.DRIVE }
+                    Tab.HOME -> HomeScreen(Modifier, telemetry, activity, auth.getUserId()) { tab = Tab.DRIVE }
                     Tab.DRIVE -> DriveScreen(Modifier, telemetry, activity, auth)
-                    Tab.TRIPS -> TripsScreen(Modifier, telemetry)
-                    Tab.REWARDS -> RewardsScreen(Modifier, telemetry)
+                    Tab.TRIPS -> TripsScreen(Modifier, telemetry, auth.getUserId())
+                    Tab.REWARDS -> RewardsScreen(Modifier, telemetry, auth.getUserId())
                     Tab.PROFILE -> ProfileScreen(Modifier, telemetry, auth, { tab = Tab.DIAGNOSTICS }, { tab = Tab.COMPATIBILITY }) {
                         tab = Tab.AUTH
                     }
@@ -718,18 +722,21 @@ private fun Nav(
 }
 
 @Composable
-private fun HomeScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: MainActivity, onDrive: () -> Unit) {
+private fun HomeScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: MainActivity, userId: String?, onDrive: () -> Unit) {
     val db = remember { CrediSafeDb(activity) }
     var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
+    var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
 
-    LaunchedEffect(telemetry.active) {
-        trips = db.listTrips()
+    LaunchedEffect(telemetry.active, telemetry.syncRevision, userId) {
+        trips = userId?.let(db::listTrips).orEmpty()
+        verifiedProgress = userId?.let(db::getVerifiedProgress)
+            ?: com.credisafe.mobile.data.VerifiedProgress()
     }
 
-    val totalXp = trips.sumOf { it.xp ?: 0 }
-    val totalPoints = trips.sumOf { it.rewardPoints ?: 0 }
-    val completedTrips = trips.count { it.status == "COMPLETED" }
-    val bestScore = trips.mapNotNull { it.safetyScore }.maxOrNull()
+    val totalXp = verifiedProgress.totalXp
+    val totalPoints = verifiedProgress.totalPoints
+    val completedTrips = verifiedProgress.verifiedTrips
+    val bestScore = verifiedProgress.bestSafetyScore
 
     LazyColumn(
         modifier.fillMaxSize().background(Night).padding(horizontal = 18.dp),
@@ -1032,7 +1039,7 @@ private fun VehicleSelectionCard(vehicles: List<Vehicle>, selectedId: String?, o
 }
 
 @Composable
-private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
+private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: String?) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
     var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
@@ -1040,8 +1047,15 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
     var selectedTrip by remember { mutableStateOf<TripRecord?>(null) }
     var subTab by remember { mutableIntStateOf(0) } // 0: History, 1: Leaderboard
 
-    LaunchedEffect(telemetry.active) {
-        trips = db.listTrips()
+    LaunchedEffect(telemetry.active, userId) {
+        trips = userId?.let(db::listTrips).orEmpty()
+    }
+    LaunchedEffect(userId) {
+        // A selected journey belongs to the account that opened it. Never
+        // leave an old user's detail/export surface visible after account switch.
+        selectedTrip = null
+        showExport = false
+        subTab = 0
     }
 
     Column(modifier.fillMaxSize().background(Night).padding(horizontal = 18.dp)) {
@@ -1079,7 +1093,7 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
                         Text("No trips yet", color = White, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Start a real journey and its score, XP and reward points will appear here.",
+                            "A local estimate appears first. The confirmed score, XP and reward points appear only after the server validates the uploaded journey evidence.",
                             color = Muted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
@@ -1099,12 +1113,12 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
         }
     }
 
-    if (showExport) {
-        ExportDialog(db) { showExport = false }
+    if (showExport && userId != null) {
+        ExportDialog(db, userId) { showExport = false }
     }
 
-    if (selectedTrip != null) {
-        TripDetailDialog(selectedTrip!!, db) { selectedTrip = null }
+    if (selectedTrip != null && userId != null) {
+        TripDetailDialog(selectedTrip!!, db, userId) { selectedTrip = null }
     }
 }
 
@@ -1146,14 +1160,15 @@ private fun LeaderboardScreen() {
 }
 
 @Composable
-private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, onDismiss: () -> Unit) {
+private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, onDismiss: () -> Unit) {
     val clipboardManager = LocalClipboardManager.current
     var events by remember { mutableStateOf<List<DrivingEvent>>(emptyList()) }
-    LaunchedEffect(trip.id) {
-        events = db.listEvents(trip.id)
+    LaunchedEffect(trip.id, userId) {
+        events = db.listEvents(trip.id, userId)
     }
 
     val (statusLabel, statusColor) = when {
+        trip.status == "INTERRUPTED" -> "INTERRUPTED · NO REWARD" to Warning
         trip.status == "REJECTED" -> "INELIGIBLE" to Error
         trip.isAuthoritative && trip.status == "VALIDATED" -> "SERVER CONFIRMED" to Green
         trip.syncStatus == "SYNCING" -> "SYNCING VERIFICATION" to Warning
@@ -1189,9 +1204,10 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, onDismiss: () ->
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DataStat("SCORE", (trip.safetyScore ?: 0).toString(), Modifier.weight(1f))
-                    DataStat("XP", (trip.xp ?: 0).toString(), Modifier.weight(1f))
-                    DataStat("POINTS", (trip.rewardPoints ?: 0).toString(), Modifier.weight(1f))
+                    val prefix = if (trip.isAuthoritative) "" else "EST. "
+                    DataStat("${prefix}SCORE", (trip.safetyScore ?: 0).toString(), Modifier.weight(1f))
+                    DataStat("${prefix}XP", (trip.xp ?: 0).toString(), Modifier.weight(1f))
+                    DataStat(if (trip.isAuthoritative) "POINTS" else "EST. POINTS", (trip.rewardPoints ?: 0).toString(), Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(16.dp))
                 DiagnosticSection("Performance Summary") {
@@ -1253,17 +1269,18 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, onDismiss: () ->
 private fun String?.isNull_or_blank_safe(): Boolean = this == null || this.isBlank()
 
 @Composable
-private fun RewardsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
+private fun RewardsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: String?) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
-    var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
+    var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
 
-    LaunchedEffect(telemetry.active) {
-        trips = db.listTrips()
+    LaunchedEffect(telemetry.active, userId) {
+        verifiedProgress = userId?.let(db::getVerifiedProgress)
+            ?: com.credisafe.mobile.data.VerifiedProgress()
     }
 
-    val points = trips.sumOf { it.rewardPoints ?: 0 }
-    val totalXp = trips.sumOf { it.xp ?: 0 }
+    val points = verifiedProgress.totalPoints
+    val totalXp = verifiedProgress.totalXp
     val levelInfo = XpEngine.calculateLevelInfo(totalXp)
 
     Column(
@@ -1546,17 +1563,19 @@ private fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
-    var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
+    var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
     var vehicles by remember { mutableStateOf(emptyList<Vehicle>()) }
     val compatibility = remember { CompatibilityChecker.check(context) }
 
-    LaunchedEffect(telemetry.active) {
-        trips = db.listTrips()
-        vehicles = db.listVehicles(auth.getUserId() ?: "")
+    LaunchedEffect(telemetry.active, telemetry.syncRevision, auth.getUserId()) {
+        val userId = auth.getUserId()
+        verifiedProgress = userId?.let(db::getVerifiedProgress)
+            ?: com.credisafe.mobile.data.VerifiedProgress()
+        vehicles = userId?.let(db::listVehicles).orEmpty()
     }
 
-    val xp = trips.sumOf { it.xp ?: 0 }
-    val points = trips.sumOf { it.rewardPoints ?: 0 }
+    val xp = verifiedProgress.totalXp
+    val points = verifiedProgress.totalPoints
 
     Column(
         modifier.fillMaxSize().background(Night).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -1591,10 +1610,10 @@ private fun ProfileScreen(
 
         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp)) {
-                ProfileValue("Completed trips", trips.count { it.status == "COMPLETED" }.toString())
+                ProfileValue("Verified trips", verifiedProgress.verifiedTrips.toString())
                 ProfileValue("Lifetime XP", xp.toString())
                 ProfileValue("Reward points", points.toString())
-                ProfileValue("Best score", trips.mapNotNull { it.safetyScore }.maxOrNull()?.toString() ?: "—")
+                ProfileValue("Best verified score", verifiedProgress.bestSafetyScore?.toString() ?: "—")
             }
         }
 
@@ -1813,9 +1832,15 @@ private fun TripRow(trip: TripRecord, onClick: () -> Unit) {
                             "SUSPICIOUS" -> Warning
                             else -> Muted
                         }
+                        val tripLabel = when {
+                            trip.status == "INTERRUPTED" -> "INTERRUPTED · NO REWARD"
+                            trip.isAuthoritative -> "SERVER VALIDATED"
+                            trip.tripClassification == "ELIGIBLE" -> trip.status
+                            else -> trip.tripClassification
+                        }
                         Text(
-                            if (trip.tripClassification == "ELIGIBLE") trip.status else trip.tripClassification,
-                            color = tripStateColor,
+                            tripLabel,
+                            color = if (trip.status == "INTERRUPTED") Warning else tripStateColor,
                             fontSize = 9.sp,
                         )
                         Spacer(Modifier.width(6.dp))
@@ -1835,13 +1860,28 @@ private fun TripRow(trip: TripRecord, onClick: () -> Unit) {
                         )
                     }
                 }
-                Text(if (score > 0) score.toString() else "—", color = scoreColor, fontSize = 25.sp, fontWeight = FontWeight.Black)
+                Text(
+                    when {
+                        score <= 0 -> "—"
+                        trip.isAuthoritative -> score.toString()
+                        else -> "~$score"
+                    },
+                    color = scoreColor,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Black,
+                )
             }
             Spacer(Modifier.height(9.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Tag("%.2f km".format(trip.distanceM / 1000.0))
-                Tag("${trip.xp ?: 0} XP", color = Gold)
-                Tag("${trip.rewardPoints ?: 0} pts", color = Gold)
+                Tag(
+                    if (trip.isAuthoritative) "${trip.xp ?: 0} XP" else "Est. ${trip.xp ?: 0} XP",
+                    color = if (trip.isAuthoritative) Gold else Muted,
+                )
+                Tag(
+                    if (trip.isAuthoritative) "${trip.rewardPoints ?: 0} pts" else "Est. ${trip.rewardPoints ?: 0} pts",
+                    color = if (trip.isAuthoritative) Gold else Muted,
+                )
             }
         }
     }
@@ -1992,7 +2032,7 @@ private fun BrandMark() {
 }
 
 @Composable
-private fun ExportDialog(db: CrediSafeDb, onDismiss: () -> Unit) {
+private fun ExportDialog(db: CrediSafeDb, userId: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2001,7 +2041,7 @@ private fun ExportDialog(db: CrediSafeDb, onDismiss: () -> Unit) {
         text = { Text("Export the actual telemetry stored on this phone as JSON.", color = Muted) },
         confirmButton = {
             Column {
-                Button(onClick = { shareFile(context, "application/json", "credisafe_export.json", db.exportJson()); onDismiss() }) { Text("Share JSON") }
+                Button(onClick = { shareFile(context, "application/json", "credisafe_export.json", db.exportJson(userId)); onDismiss() }) { Text("Share JSON") }
                 OutlinedButton(onClick = onDismiss) { Text("Cancel") }
             }
         },

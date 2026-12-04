@@ -12,6 +12,13 @@ import java.util.UUID
 
 data class Vehicle(val id: String, val make: String, val model: String)
 
+data class VerifiedProgress(
+    val totalXp: Int = 0,
+    val totalPoints: Int = 0,
+    val verifiedTrips: Int = 0,
+    val bestSafetyScore: Int? = null,
+)
+
 class CrediSafeDb(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
@@ -215,6 +222,49 @@ class CrediSafeDb(context: Context) :
         } catch (_: Exception) {
             // Already present; migration remains idempotent.
         }
+    }
+
+    fun markAbandonedRecordingTrips(userId: String?) {
+        if (userId.isNullOrBlank()) {
+            markInterruptedWhere("status='RECORDING' AND user_id IS NULL", emptyArray())
+        } else {
+            markInterruptedWhere("status='RECORDING' AND user_id=?", arrayOf<String?>(userId))
+        }
+    }
+
+    fun markInterruptedTrip(tripId: String) {
+        markInterruptedWhere("status='RECORDING' AND id=?", arrayOf<String?>(tripId))
+    }
+
+    private fun markInterruptedWhere(selection: String, args: Array<String?>) {
+        val now = System.currentTimeMillis()
+        val statement = writableDatabase.compileStatement(
+            """
+            UPDATE trips SET
+                ended_at=?,
+                duration_ms=MAX(0, ? - started_at),
+                status='INTERRUPTED',
+                sync_status='SKIPPED',
+                safety_score=NULL,
+                xp=0,
+                reward_points=0,
+                trip_classification='SUSPICIOUS',
+                discard_after_ms=NULL,
+                eligibility_reason=?,
+                anti_gaming_flags_json='["interrupted_session"]',
+                xp_breakdown_json=?
+            WHERE $selection
+            """.trimIndent()
+        )
+        statement.bindLong(1, now)
+        statement.bindLong(2, now)
+        statement.bindString(3, "Journey recording was interrupted before it could be validated. No XP or rewards were issued.")
+        statement.bindString(4, """{"version":"INTERRUPTED_NO_REWARD_V1","eligible":false,"rewardEligible":false,"total":0,"rewardPoints":0}""")
+        args.forEachIndexed { index, value ->
+            if (value == null) statement.bindNull(index + 5) else statement.bindString(index + 5, value)
+        }
+        statement.executeUpdateDelete()
+        statement.close()
     }
 
     fun createTrip(userId: String?, vehicleId: String?): String {
@@ -423,10 +473,11 @@ class CrediSafeDb(context: Context) :
             """
             UPDATE trips SET
                 xp=?, reward_points=?, safety_score=?,
-                status=?, eligibility_reason=?, xp_breakdown_json=?
+                status=?, eligibility_reason=?, xp_breakdown_json=?,
+                sync_status='SYNCED', last_sync_at=?
             WHERE id=?
             """.trimIndent(),
-            arrayOf<Any?>(xp, points, safetyScore?.coerceIn(0, 100), status, eligibilityReason, breakdownJson, tripId),
+            arrayOf<Any?>(xp, points, safetyScore?.coerceIn(0, 100), status, eligibilityReason, breakdownJson, System.currentTimeMillis(), tripId),
         )
     }
 
@@ -482,11 +533,41 @@ class CrediSafeDb(context: Context) :
         )
     }
 
-    fun listTrips(): List<TripRecord> {
+    fun getVerifiedProgress(userId: String): VerifiedProgress {
+        if (userId.isBlank()) return VerifiedProgress()
+        readableDatabase.rawQuery(
+            """
+            SELECT
+                COALESCE(SUM(xp), 0) AS total_xp,
+                COALESCE(SUM(reward_points), 0) AS total_points,
+                COUNT(*) AS verified_trips,
+                MAX(safety_score) AS best_safety_score
+            FROM trips
+            WHERE user_id=? AND status='VALIDATED' AND sync_status='SYNCED'
+            """.trimIndent(),
+            arrayOf(userId),
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return VerifiedProgress()
+            return VerifiedProgress(
+                totalXp = cursor.getInt(cursor.getColumnIndexOrThrow("total_xp")),
+                totalPoints = cursor.getInt(cursor.getColumnIndexOrThrow("total_points")),
+                verifiedTrips = cursor.getInt(cursor.getColumnIndexOrThrow("verified_trips")),
+                bestSafetyScore = if (cursor.isNull(cursor.getColumnIndexOrThrow("best_safety_score"))) {
+                    null
+                } else {
+                    cursor.getInt(cursor.getColumnIndexOrThrow("best_safety_score"))
+                },
+            )
+        }
+    }
+
+    fun listTrips(userId: String): List<TripRecord> {
+        if (userId.isBlank()) return emptyList()
         purgeExpiredDiscardedTrips()
         val out = mutableListOf<TripRecord>()
         readableDatabase.query(
-            "trips", null, "status<>'DISCARDED_NOISE'", null, null, null, "started_at DESC", "100"
+            "trips", null, "user_id=? AND status<>'DISCARDED_NOISE'",
+            arrayOf(userId), null, null, "started_at DESC", "100"
         ).use { c ->
             while (c.moveToNext()) {
                 out += mapTripRecord(c)
@@ -495,16 +576,18 @@ class CrediSafeDb(context: Context) :
         return out
     }
 
-    fun listEvents(tripId: String): List<DrivingEvent> {
+    fun listEvents(tripId: String, userId: String): List<DrivingEvent> {
+        if (userId.isBlank()) return emptyList()
         val out = mutableListOf<DrivingEvent>()
-        readableDatabase.query(
-            "driving_events",
-            null,
-            "trip_id=?",
-            arrayOf(tripId),
-            null,
-            null,
-            "timestamp_ms ASC"
+        readableDatabase.rawQuery(
+            """
+            SELECT driving_events.*
+            FROM driving_events
+            INNER JOIN trips ON trips.id = driving_events.trip_id
+            WHERE driving_events.trip_id=? AND trips.user_id=?
+            ORDER BY driving_events.timestamp_ms ASC
+            """.trimIndent(),
+            arrayOf(tripId, userId)
         ).use { c ->
             while (c.moveToNext()) {
                 fun i(n: String) = c.getColumnIndexOrThrow(n)
@@ -524,16 +607,18 @@ class CrediSafeDb(context: Context) :
         return out
     }
 
-    fun listSamples(tripId: String): List<SensorSample> {
+    fun listSamples(tripId: String, userId: String): List<SensorSample> {
+        if (userId.isBlank()) return emptyList()
         val out = mutableListOf<SensorSample>()
-        readableDatabase.query(
-            "sensor_samples",
-            null,
-            "trip_id=?",
-            arrayOf(tripId),
-            null,
-            null,
-            "timestamp_ms ASC"
+        readableDatabase.rawQuery(
+            """
+            SELECT sensor_samples.*
+            FROM sensor_samples
+            INNER JOIN trips ON trips.id = sensor_samples.trip_id
+            WHERE sensor_samples.trip_id=? AND trips.user_id=?
+            ORDER BY sensor_samples.timestamp_ms ASC
+            """.trimIndent(),
+            arrayOf(tripId, userId)
         ).use { c ->
             while (c.moveToNext()) {
                 fun i(n: String) = c.getColumnIndexOrThrow(n)
@@ -606,28 +691,29 @@ class CrediSafeDb(context: Context) :
         }
     }
 
-    fun tripCountOnLocalDate(epochMs: Long): Int {
-        val date = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        val start = Instant.parse("${date}T00:00:00Z").toEpochMilli()
-        val end = start + 86_400_000L
+    fun tripCountOnLocalDate(userId: String, epochMs: Long): Int {
+        if (userId.isBlank()) return 0
+        val zone = ZoneId.systemDefault()
+        val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         readableDatabase.query(
             "trips",
             arrayOf("id"),
-            "status='COMPLETED' AND trip_classification='ELIGIBLE' AND ended_at>=? AND ended_at<?",
-            arrayOf(start.toString(), end.toString()),
+            "user_id=? AND status='COMPLETED' AND trip_classification='ELIGIBLE' AND ended_at>=? AND ended_at<?",
+            arrayOf(userId, start.toString(), end.toString()),
             null, null, null,
-        ).use { c ->
-            return c.count
-        }
+        ).use { c -> return c.count }
     }
 
-    fun streakDaysBeforeOrIncluding(endedAtMs: Long): Int {
+    fun streakDaysBeforeOrIncluding(userId: String, endedAtMs: Long): Int {
+        if (userId.isBlank()) return 1
         val completed = mutableSetOf<String>()
         readableDatabase.query(
             "trips",
             arrayOf("ended_at"),
-            "status='COMPLETED' AND trip_classification='ELIGIBLE' AND ended_at IS NOT NULL",
-            null, null, null, "ended_at DESC",
+            "user_id=? AND status='COMPLETED' AND trip_classification='ELIGIBLE' AND ended_at IS NOT NULL",
+            arrayOf(userId), null, null, "ended_at DESC",
         ).use { c ->
             while (c.moveToNext()) {
                 val t = c.getLong(0)
@@ -646,7 +732,8 @@ class CrediSafeDb(context: Context) :
         return streak.coerceAtLeast(1)
     }
 
-    fun hasCompletedTripOnDate(endedAtMs: Long): Boolean {
+    fun hasCompletedTripOnDate(userId: String, endedAtMs: Long): Boolean {
+        if (userId.isBlank()) return false
         val zone = ZoneId.systemDefault()
         val date = Instant.ofEpochMilli(endedAtMs).atZone(zone).toLocalDate()
         val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -655,8 +742,8 @@ class CrediSafeDb(context: Context) :
         readableDatabase.query(
             "trips",
             arrayOf("id"),
-            "status='COMPLETED' AND trip_classification='ELIGIBLE' AND ended_at>=? AND ended_at<?",
-            arrayOf(start.toString(), end.toString()),
+            "user_id=? AND status='COMPLETED' AND trip_classification='ELIGIBLE' AND ended_at>=? AND ended_at<?",
+            arrayOf(userId, start.toString(), end.toString()),
             null,
             null,
             null,
@@ -666,7 +753,8 @@ class CrediSafeDb(context: Context) :
         }
     }
 
-    fun previousStreakDays(endedAtMs: Long): Int {
+    fun previousStreakDays(userId: String, endedAtMs: Long): Int {
+        if (userId.isBlank()) return 0
         val zone = ZoneId.systemDefault()
         val currentDate = Instant.ofEpochMilli(endedAtMs).atZone(zone).toLocalDate()
         val dates = mutableSetOf<String>()
@@ -674,8 +762,8 @@ class CrediSafeDb(context: Context) :
         readableDatabase.query(
             "trips",
             arrayOf("ended_at"),
-            "status='COMPLETED' AND trip_classification='ELIGIBLE' AND ended_at IS NOT NULL",
-            null,
+            "user_id=? AND status='COMPLETED' AND trip_classification='ELIGIBLE' AND ended_at IS NOT NULL",
+            arrayOf(userId),
             null,
             null,
             "ended_at DESC",
@@ -699,29 +787,46 @@ class CrediSafeDb(context: Context) :
         return streak
     }
 
-    fun exportJson(): String {
+    fun exportJson(userId: String): String {
+        require(userId.isNotBlank()) { "A signed-in user is required to export telemetry." }
         val root = JSONObject()
             .put("schemaVersion", 8)
             .put("app", "CrediSafe Android Pilot")
             .put("exportedAt", System.currentTimeMillis())
-        root.put("trips", table("trips"))
-        root.put("events", table("driving_events"))
-        root.put("sensorSamples", table("sensor_samples"))
+        root.put("trips", tableForUser("trips", userId))
+        root.put("events", relatedTableForUser("driving_events", userId))
+        root.put("sensorSamples", relatedTableForUser("sensor_samples", userId))
         return root.toString(2)
     }
 
-    private fun table(t: String): JSONArray {
+    private fun tableForUser(t: String, userId: String): JSONArray {
         val a = JSONArray()
-        readableDatabase.query(t, null, null, null, null, null, null).use { c ->
-            while (c.moveToNext()) {
-                val o = JSONObject()
-                for (i in 0 until c.columnCount) {
-                    o.put(c.getColumnName(i), if (c.isNull(i)) JSONObject.NULL else c.getString(i))
-                }
-                a.put(o)
-            }
+        readableDatabase.query(t, null, "user_id=?", arrayOf(userId), null, null, null).use { c ->
+            appendRows(a, c)
         }
         return a
+    }
+
+    private fun relatedTableForUser(t: String, userId: String): JSONArray {
+        val a = JSONArray()
+        val sql = """
+            SELECT $t.*
+            FROM $t
+            INNER JOIN trips ON trips.id = $t.trip_id
+            WHERE trips.user_id=?
+        """.trimIndent()
+        readableDatabase.rawQuery(sql, arrayOf(userId)).use { c -> appendRows(a, c) }
+        return a
+    }
+
+    private fun appendRows(a: JSONArray, c: android.database.Cursor) {
+        while (c.moveToNext()) {
+            val o = JSONObject()
+            for (i in 0 until c.columnCount) {
+                o.put(c.getColumnName(i), if (c.isNull(i)) JSONObject.NULL else c.getString(i))
+            }
+            a.put(o)
+        }
     }
 
     private fun bindDouble(stmt: android.database.sqlite.SQLiteStatement, index: Int, value: Double?) {

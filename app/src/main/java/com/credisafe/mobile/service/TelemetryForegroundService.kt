@@ -84,6 +84,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var tripId: String? = null
+    private var activeUserId: String? = null
     private var startedAt = 0L
     private var lastLocation: Location? = null
     
@@ -195,6 +196,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
 
     private fun startTrip(userId: String? = null, vehicleId: String? = null) {
         if (tripId != null) return
+        db.markAbandonedRecordingTrips(userId)
 
         if (!hasLocationPermission()) {
             TripSession.update { it.copy(lastError = "Location permission is required.") }
@@ -203,6 +205,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
         }
 
         tripId = db.createTrip(userId, vehicleId)
+        activeUserId = userId
         startedAt = System.currentTimeMillis()
         lastLocation = null
         distanceM = 0.0
@@ -819,8 +822,8 @@ class TelemetryForegroundService : Service(), SensorEventListener {
 
         val score = SafetyEngine.scoreV2(events.groupingBy { it.type }.eachCount())
 
-        val firstTripOfDay = validity.eligible && !db.hasCompletedTripOnDate(endedAt)
-        val streakDays = if (firstTripOfDay) db.previousStreakDays(endedAt) + 1 else 1
+        val firstTripOfDay = validity.eligible && !db.hasCompletedTripOnDate(activeUserId ?: "", endedAt)
+        val streakDays = if (firstTripOfDay) db.previousStreakDays(activeUserId ?: "", endedAt) + 1 else 1
 
         val validityFlags = if (validity.eligible) {
             anomalyFlags.flags
@@ -950,6 +953,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
         }
 
         tripId = null
+        activeUserId = null
         liveStream.stop()
 
         if (validity.shouldSync) {
@@ -996,6 +1000,21 @@ class TelemetryForegroundService : Service(), SensorEventListener {
         sensorManager.unregisterListener(this)
         mobilityActivityManager.stop()
         flushSamples()
+        // A normal user stop clears tripId after db.finish(). Any trip ID still
+        // present here means the service ended before the journey was finalized.
+        tripId?.let(db::markInterruptedTrip)
+        tripId = null
+        activeUserId = null
+        TripSession.update {
+            it.copy(
+                active = false,
+                lastError = if (it.active) {
+                    "Journey recording stopped unexpectedly. The interrupted journey received no XP or rewards."
+                } else {
+                    it.lastError
+                },
+            )
+        }
         liveStream.close()
         serviceScope.cancel()
         super.onDestroy()

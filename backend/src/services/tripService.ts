@@ -256,10 +256,11 @@ export async function completeTrip(tripId: string, userId: string) {
       gps_quality: Math.min(safeNumber(metrics?.gps_quality), verifiedSafety.gpsQuality),
     };
     const safetyRulesetVersion = SAFETY_RULESET_V2 + '|' + XP_RULESET_V1.version;
-    const endedAt = trip.ended_at ? new Date(trip.ended_at) : new Date();
+    const awardAt = new Date();
 
-    // Calculate UTC daily and weekly stats for cap enforcement
-    const startOfTodayUtc = new Date(endedAt);
+    // Daily and weekly limits are evaluated when the server issues XP.
+    // A trip uploaded much later must not be assigned to an expired cap window.
+    const startOfTodayUtc = new Date(awardAt);
     startOfTodayUtc.setUTCHours(0, 0, 0, 0);
 
     const startOfWeekUtc = getStartOfWeekUtc(startOfTodayUtc);
@@ -320,9 +321,10 @@ export async function completeTrip(tripId: string, userId: string) {
     if (isEligible) {
       const metadataJson = JSON.stringify({ ...decision, verifiedSafety });
 
-      // Additive immutable ledger entry with idempotency unique constraint
-      try {
-        await trx('xp_ledger').insert({
+      // Ignore unique-key conflicts only. Any other insertion error must abort
+      // the transaction so XP, reward points and the immutable ledgers stay aligned.
+      const xpRows = await trx('xp_ledger')
+        .insert({
           user_id: userId,
           trip_id: tripId,
           source_type: 'TRIP',
@@ -331,28 +333,34 @@ export async function completeTrip(tripId: string, userId: string) {
           reason_code: decision.reasonCodes.join(','),
           ruleset_version: safetyRulesetVersion,
           decision_metadata: metadataJson,
-
-          // Legacy fields for backward compatibility with initial schema
           category: 'CONFIRMED_TRIP',
           points: decision.confirmedXp,
           reason: decision.reason,
           engine_version: safetyRulesetVersion,
-          created_at: new Date(),
-        });
-      } catch {
-        // Idempotency constraint hit: ignore duplicate ledger insertion
+          created_at: awardAt,
+        })
+        .onConflict()
+        .ignore()
+        .returning('id');
+
+      if (xpRows.length !== 1) {
+        throw new Error('An XP ledger record already exists for this unfinished trip; reconciliation is required.');
       }
 
-      try {
-        await trx('reward_ledger').insert({
+      const rewardRows = await trx('reward_ledger')
+        .insert({
           user_id: userId,
           trip_id: tripId,
           points: decision.rewardPoints,
           activity_type: 'trip_reward',
-          created_at: new Date(),
-        });
-      } catch {
-        // Idempotency constraint hit
+          created_at: awardAt,
+        })
+        .onConflict(['trip_id', 'activity_type'])
+        .ignore()
+        .returning('id');
+
+      if (rewardRows.length !== 1) {
+        throw new Error('A reward ledger record already exists for this unfinished trip; reconciliation is required.');
       }
 
       newTotalXp = userTotalXp + decision.confirmedXp;
