@@ -1159,6 +1159,7 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, 
     }
 
     val (statusLabel, statusColor) = when {
+        trip.status == "INTERRUPTED" -> "INTERRUPTED · NO REWARD" to Warning
         trip.status == "REJECTED" -> "INELIGIBLE" to Error
         trip.isAuthoritative && trip.status == "VALIDATED" -> "SERVER CONFIRMED" to Green
         trip.syncStatus == "SYNCING" -> "SYNCING VERIFICATION" to Warning
@@ -1555,9 +1556,10 @@ private fun ProfileScreen(
     var vehicles by remember { mutableStateOf(emptyList<Vehicle>()) }
     val compatibility = remember { CompatibilityChecker.check(context) }
 
-    LaunchedEffect(telemetry.active) {
-        trips = auth.getUserId()?.let(db::listTrips).orEmpty()
-        vehicles = auth.getUserId()?.let(db::listVehicles).orEmpty()
+    LaunchedEffect(telemetry.active, auth.getUserId()) {
+        val userId = auth.getUserId()
+        trips = userId?.let(db::listTrips).orEmpty()
+        vehicles = userId?.let(db::listVehicles).orEmpty()
     }
 
     val xp = trips.sumOf { if (it.isAuthoritative) it.xp ?: 0 else 0 }
@@ -1818,9 +1820,15 @@ private fun TripRow(trip: TripRecord, onClick: () -> Unit) {
                             "SUSPICIOUS" -> Warning
                             else -> Muted
                         }
+                        val tripLabel = when {
+                            trip.status == "INTERRUPTED" -> "INTERRUPTED · NO REWARD"
+                            trip.isAuthoritative -> "SERVER VALIDATED"
+                            trip.tripClassification == "ELIGIBLE" -> trip.status
+                            else -> trip.tripClassification
+                        }
                         Text(
-                            if (trip.tripClassification == "ELIGIBLE") trip.status else trip.tripClassification,
-                            color = tripStateColor,
+                            tripLabel,
+                            color = if (trip.status == "INTERRUPTED") Warning else tripStateColor,
                             fontSize = 9.sp,
                         )
                         Spacer(Modifier.width(6.dp))
