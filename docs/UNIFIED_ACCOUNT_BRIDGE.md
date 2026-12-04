@@ -26,7 +26,7 @@ The browser never receives the Android access or refresh token. Those tokens liv
 - External website identity: Supabase `auth.users.id` UUID, stored only in `web_account_links`.
 - One active Supabase subject maps to one Android account, and one Android account maps to at most one active Supabase subject.
 - Linking never merges accounts based on email.
-- Profile import is an explicit user action.
+- Profile import is an explicit user action. Name and city may be blank; populated Android values are never overwritten, and only non-empty website values fill blank Android fields.
 - Vehicle imports are idempotent by `(android_user_id, external_vehicle_id)`; imported vehicle entries remain `UNVERIFIED`.
 - No historical trip, trip event, telemetry, XP ledger or reward ledger is copied or re-awarded.
 - The website may display only `trips.status = 'VALIDATED'` and the authoritative Android account totals/ledgers.
