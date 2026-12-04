@@ -466,10 +466,11 @@ class CrediSafeDb(context: Context) :
             """
             UPDATE trips SET
                 xp=?, reward_points=?, safety_score=?,
-                status=?, eligibility_reason=?, xp_breakdown_json=?
+                status=?, eligibility_reason=?, xp_breakdown_json=?,
+                sync_status='SYNCED', last_sync_at=?
             WHERE id=?
             """.trimIndent(),
-            arrayOf<Any?>(xp, points, safetyScore?.coerceIn(0, 100), status, eligibilityReason, breakdownJson, tripId),
+            arrayOf<Any?>(xp, points, safetyScore?.coerceIn(0, 100), status, eligibilityReason, breakdownJson, System.currentTimeMillis(), tripId),
         )
     }
 
