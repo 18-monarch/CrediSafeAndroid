@@ -154,9 +154,11 @@ router.post('/link', async (req: AuthRequest, res) => {
       const user = await trx('users').where({ id: userId }).first();
       if (!user) throw new Error('Android account was not found.');
 
+      // Preserve a profile already maintained in Android. Import only fields
+      // that are blank; never silently overwrite canonical profile details.
       await trx('users').where({ id: userId }).update({
-        name: fullName,
-        city,
+        name: trx.raw("COALESCE(NULLIF(BTRIM(name), ''), ?)", [fullName]),
+        city: trx.raw("COALESCE(NULLIF(BTRIM(city), ''), ?)", [city]),
         updated_at: new Date(),
       });
 
