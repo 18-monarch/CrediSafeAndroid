@@ -49,6 +49,7 @@ data class LiveTelemetry(
     val transportMode: TransportMode = TransportMode.UNKNOWN,
     val zoneProfile: ZoneProfile = ZoneProfile(),
     val route: List<LatLngPoint> = emptyList(),
+    val syncRevision: Int = 0,
 )
 
 data class CompatibilityState(
