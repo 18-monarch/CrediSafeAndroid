@@ -112,10 +112,11 @@ router.post('/link', async (req: AuthRequest, res) => {
   const profile = req.body?.profile;
   const fullName = cleanText(profile?.fullName, 80);
   const city = cleanText(profile?.city, 80);
+  const invalidName = profile?.fullName != null && String(profile.fullName).trim() !== '' && (!fullName || fullName.length < 2);
+  const invalidCity = profile?.city != null && String(profile.city).trim() !== '' && (!city || city.length < 2);
   const rawVehicles = req.body?.vehicles;
-  if (!fullName || fullName.length < 2 || !city || city.length < 2 ||
-      !Array.isArray(rawVehicles) || rawVehicles.length > 20) {
-    return fail(res, 422, 'invalid_import_payload', 'Profile details or vehicle import data are invalid.');
+  if (!profile || invalidName || invalidCity || !Array.isArray(rawVehicles) || rawVehicles.length > 20) {
+    return fail(res, 422, 'invalid_import_payload', 'Profile fields or vehicle import data are invalid.');
   }
 
   const vehicles = rawVehicles.map(normalizeVehicle);
@@ -250,10 +251,12 @@ router.get('/me', async (req: AuthRequest, res) => {
       ).where({ user_id: userId }).orderBy('is_primary', 'desc').orderBy('created_at', 'desc'),
       db('trips as t')
         .leftJoin('trip_metrics as tm', 'tm.trip_id', 't.id')
+        .leftJoin('telemetry_assets as ta', 'ta.trip_id', 't.id')
         .select(
-          't.id', 't.started_at', 't.ended_at', 't.distance_m', 't.duration_ms',
+          't.id', 't.vehicle_id', 't.started_at', 't.ended_at', 't.distance_m', 't.duration_ms',
           't.safety_score', 't.xp', 't.reward_points', 't.engine_version',
           't.mobility_mode', 'tm.avg_speed_kmh', 'tm.max_speed_kmh', 'tm.gps_quality',
+          'ta.sample_count',
         )
         .where({ 't.user_id': userId, 't.status': 'VALIDATED' })
         .orderBy('t.ended_at', 'desc')
@@ -290,7 +293,11 @@ router.get('/me', async (req: AuthRequest, res) => {
       },
       trips: tripRows.map(t => ({
         id: t.id,
+        mode: 'gps',
+        vehicleId: t.vehicle_id ?? null,
         status: 'VERIFIED',
+        verificationStatus: 'verified',
+        pointCount: Number(t.sample_count ?? 0),
         startedAt: t.started_at,
         endedAt: t.ended_at,
         distanceKm: Number(t.distance_m ?? 0) / 1000,
