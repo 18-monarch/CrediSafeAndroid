@@ -221,12 +221,12 @@ class CrediSafeDb(context: Context) :
         if (userId.isNullOrBlank()) {
             markInterruptedWhere("status='RECORDING' AND user_id IS NULL", emptyArray())
         } else {
-            markInterruptedWhere("status='RECORDING' AND user_id=?", arrayOf(userId))
+            markInterruptedWhere("status='RECORDING' AND user_id=?", arrayOf<String?>(userId))
         }
     }
 
     fun markInterruptedTrip(tripId: String) {
-        markInterruptedWhere("status='RECORDING' AND id=?", arrayOf(tripId))
+        markInterruptedWhere("status='RECORDING' AND id=?", arrayOf<String?>(tripId))
     }
 
     private fun markInterruptedWhere(selection: String, args: Array<String?>) {
