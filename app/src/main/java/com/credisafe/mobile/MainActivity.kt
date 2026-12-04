@@ -1050,6 +1050,13 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: St
     LaunchedEffect(telemetry.active, userId) {
         trips = userId?.let(db::listTrips).orEmpty()
     }
+    LaunchedEffect(userId) {
+        // A selected journey belongs to the account that opened it. Never
+        // leave an old user's detail/export surface visible after account switch.
+        selectedTrip = null
+        showExport = false
+        subTab = 0
+    }
 
     Column(modifier.fillMaxSize().background(Night).padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(8.dp))
@@ -1086,7 +1093,7 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: St
                         Text("No trips yet", color = White, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Start a real journey and its score, XP and reward points will appear here.",
+                            "A local estimate appears first. The confirmed score, XP and reward points appear only after the server validates the uploaded journey evidence.",
                             color = Muted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
@@ -1197,9 +1204,10 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DataStat("SCORE", (trip.safetyScore ?: 0).toString(), Modifier.weight(1f))
-                    DataStat("XP", (trip.xp ?: 0).toString(), Modifier.weight(1f))
-                    DataStat("POINTS", (trip.rewardPoints ?: 0).toString(), Modifier.weight(1f))
+                    val prefix = if (trip.isAuthoritative) "" else "EST. "
+                    DataStat("${prefix}SCORE", (trip.safetyScore ?: 0).toString(), Modifier.weight(1f))
+                    DataStat("${prefix}XP", (trip.xp ?: 0).toString(), Modifier.weight(1f))
+                    DataStat(if (trip.isAuthoritative) "POINTS" else "EST. POINTS", (trip.rewardPoints ?: 0).toString(), Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(16.dp))
                 DiagnosticSection("Performance Summary") {
@@ -1852,13 +1860,28 @@ private fun TripRow(trip: TripRecord, onClick: () -> Unit) {
                         )
                     }
                 }
-                Text(if (score > 0) score.toString() else "—", color = scoreColor, fontSize = 25.sp, fontWeight = FontWeight.Black)
+                Text(
+                    when {
+                        score <= 0 -> "—"
+                        trip.isAuthoritative -> score.toString()
+                        else -> "~$score"
+                    },
+                    color = scoreColor,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Black,
+                )
             }
             Spacer(Modifier.height(9.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Tag("%.2f km".format(trip.distanceM / 1000.0))
-                Tag("${trip.xp ?: 0} XP", color = Gold)
-                Tag("${trip.rewardPoints ?: 0} pts", color = Gold)
+                Tag(
+                    if (trip.isAuthoritative) "${trip.xp ?: 0} XP" else "Est. ${trip.xp ?: 0} XP",
+                    color = if (trip.isAuthoritative) Gold else Muted,
+                )
+                Tag(
+                    if (trip.isAuthoritative) "${trip.rewardPoints ?: 0} pts" else "Est. ${trip.rewardPoints ?: 0} pts",
+                    color = if (trip.isAuthoritative) Gold else Muted,
+                )
             }
         }
     }
