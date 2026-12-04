@@ -1,37 +1,32 @@
-# Final Validation Report — CrediSafe 2.7.0-beta.1
+# Validation and release status — CrediSafe v2.7.0-beta.4.3
 
-## Passed in this package
+## Automated gates in the release workflow
 
-- Open Mobility distribution verifier: PASS.
-- Backend TypeScript strict type-check: PASS.
-- Backend road-context unit tests: 2/2 PASS.
-- Production dependency audit: 0 known vulnerabilities.
-- Android resources and manifest XML parsing: PASS.
-- JSON/package metadata parsing: PASS.
-- Secret scan: no embedded Google key, private key, database URL, JWT secret, or signing secret.
-- Google Maps SDK/manifest/CI/build-script dependency removal: PASS.
-- MapLibre/OpenFreeMap UI integration and OSM/Valhalla backend wiring: PRESENT.
-- Password hashing/verification, JWT issuer/audience, rate limits, secure headers, protected live dashboard: PRESENT.
-- Telemetry size/decompression/checksum/timestamp validation and durable payload storage: PRESENT.
-- v2.7 database migration and idempotent XP/reward indexes: PRESENT.
+The Beta 4.3 workflow is configured to run:
 
-## Android build status in this workspace
+- Backend strict TypeScript typecheck, unit tests and production dependency audit.
+- Android unit tests and signed APK/AAB builds.
+- Distribution verifier for required files, package settings, auth setup, web bridge routes, migration, and secret/config hygiene.
+- APK package ID, version code and version name checks.
+- APK signature validation and certificate SHA-256 equality against the published Beta 4.2 APK.
+- SHA-256 checksums for APK/AAB and GitHub prerelease publication.
 
-The Android Gradle task was started, but this container could not resolve the Android Gradle Plugin from Google Maven and has no Android SDK. Therefore no APK/AAB is included and this report does not falsely claim a signed Android build.
+These checks are not recorded as passed until the GitHub Actions run completes successfully.
 
-Run the included Windows build script on the existing development machine with Android Studio/SDK and the original beta signing key. CI also performs a clean Android test/build on GitHub-hosted Android tooling.
+## Manual deployment gates
 
-## Release gate on the development machine
+The code change does not apply a production Neon migration or set Render/Vercel secrets. Before using the account bridge:
 
-1. Apply backend migrations in order.
-2. Deploy backend environment variables from `backend/.env.example`.
-3. Run backend type-check/tests.
-4. Run `python scripts/verify-distribution.py`.
-5. Run `scripts/build-beta.ps1` with the original signing key.
-6. Install the generated APK over the previous beta without uninstalling.
-7. Complete the real-device acceptance matrix in the README.
-8. Promote the beta only after successful road-provider outage, offline, background, duplicate-sync, and invalid-password tests.
+1. Back up production Neon.
+2. Apply `20261205000000_web_platform_bridge.sql` after previously applied migrations.
+3. Configure the same high-entropy `CREDISAFE_WEB_LINK_SECRET` on Render and Vercel.
+4. Configure Vercel `CREDISAFE_API_URL`.
+5. Deploy API and website.
+6. Test account link, wrong password, cross-account collision, duplicate/replayed proof, vehicle import idempotency, profile preservation, API outage behaviour, refresh rotation, and verified-trip display.
+7. Install the signed Beta 4.3 over Beta 4.2 without uninstalling and complete the real-device acceptance matrix.
 
-## Honest maturity boundary
+## Product maturity
 
-v2.7 is a substantially hardened beta architecture, not an insurance-certified product. Production still requires self-hosted/SLA-backed Valhalla, monitoring, email verification/password reset, refresh-token revocation, external security review, labelled-trip calibration, privacy/legal review, and a controlled beta evidence set.
+This is an explicit account-link transition, not yet a full single-identity-provider cutover. Supabase Auth remains the website sign-in provider until email verification, password recovery, account reconciliation, and support workflows have been migrated. Android/Neon remains authoritative for validated journeys and the XP/reward ledger.
+
+No insurance-certified risk claim or official vehicle-registration verification is implied.
