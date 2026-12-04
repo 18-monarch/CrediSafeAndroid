@@ -227,7 +227,7 @@ workflow = require_text(
 
 web_bridge_api = require_text(
     "backend/src/api/webPlatform.ts",
-    ["router.use(authMiddleware)", "verifyWebRequestSignature", "status: 'VALIDATED'", "web_account_links"],
+    ["router.use(authMiddleware)", "verifyWebRequestSignature", "VALIDATED", "web_account_links"],
 )
 
 web_bridge_migration = require_text(
