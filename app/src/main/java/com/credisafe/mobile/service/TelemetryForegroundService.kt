@@ -84,6 +84,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var tripId: String? = null
+    private var activeUserId: String? = null
     private var startedAt = 0L
     private var lastLocation: Location? = null
     
@@ -204,6 +205,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
         }
 
         tripId = db.createTrip(userId, vehicleId)
+        activeUserId = userId
         startedAt = System.currentTimeMillis()
         lastLocation = null
         distanceM = 0.0
@@ -820,8 +822,8 @@ class TelemetryForegroundService : Service(), SensorEventListener {
 
         val score = SafetyEngine.scoreV2(events.groupingBy { it.type }.eachCount())
 
-        val firstTripOfDay = validity.eligible && !db.hasCompletedTripOnDate(userId ?: "", endedAt)
-        val streakDays = if (firstTripOfDay) db.previousStreakDays(userId ?: "", endedAt) + 1 else 1
+        val firstTripOfDay = validity.eligible && !db.hasCompletedTripOnDate(activeUserId ?: "", endedAt)
+        val streakDays = if (firstTripOfDay) db.previousStreakDays(activeUserId ?: "", endedAt) + 1 else 1
 
         val validityFlags = if (validity.eligible) {
             anomalyFlags.flags
@@ -951,6 +953,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
         }
 
         tripId = null
+        activeUserId = null
         liveStream.stop()
 
         if (validity.shouldSync) {
@@ -1001,6 +1004,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
         // present here means the service ended before the journey was finalized.
         tripId?.let(db::markInterruptedTrip)
         tripId = null
+        activeUserId = null
         liveStream.close()
         serviceScope.cancel()
         super.onDestroy()
