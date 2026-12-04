@@ -71,6 +71,10 @@ Apply migrations in filename order, including:
 ```text
 20260829000000_mobility_intelligence_v2_6.sql
 20260831000000_open_mobility_v2_7.sql
+20260831000001_xp_progression_v2_7.sql
+20261024000000_refresh_sessions.sql
+202610300001_operations_center_v2.sql
+20261205000000_web_platform_bridge.sql
 ```
 
 The public Valhalla endpoint is a fair-use beta default. Set `VALHALLA_BASE_URL` to a CrediSafe-controlled Valhalla deployment before production scale.
