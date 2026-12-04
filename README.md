@@ -1,4 +1,4 @@
-# CrediSafe Android v2.7 — Open Mobility Beta
+# CrediSafe Android v2.7 — Open Mobility Beta 4.3
 
 CrediSafe is a native Android telematics beta for recording journeys, rejecting non-driving activity, estimating driving safety, and synchronizing server-authoritative XP.
 
@@ -34,8 +34,8 @@ Map tiles never decide safety or XP. A tile outage cannot invalidate a trip. Roa
 
 ```text
 Package: com.credisafe.mobile
-Version: 2.7.0-beta.2
-Version code: 26
+Version: 2.7.0-beta.4.3
+Version code: 31
 Minimum Android: Android 8.0 / API 26
 Default API: https://credisafeandroid.onrender.com/v1/
 ```
@@ -71,9 +71,29 @@ Apply migrations in filename order, including:
 ```text
 20260829000000_mobility_intelligence_v2_6.sql
 20260831000000_open_mobility_v2_7.sql
+20260831000001_xp_progression_v2_7.sql
+20261024000000_refresh_sessions.sql
+202610300001_operations_center_v2.sql
+20261205000000_web_platform_bridge.sql
 ```
 
 The public Valhalla endpoint is a fair-use beta default. Set `VALHALLA_BASE_URL` to a CrediSafe-controlled Valhalla deployment before production scale.
+
+## Unified website account bridge
+
+The website remains a separate client. During the transition it keeps Supabase Auth for website sign-in, then the user explicitly links an Android account by authenticating with that account's existing email and password. Matching email addresses never merge accounts automatically.
+
+The Android API + Neon remains authoritative for account IDs, validated trips, confirmed XP and reward points. Website profile and vehicle records are imported additively; existing Android profile fields are preserved and website-imported vehicles remain UNVERIFIED. Historical trips, telemetry and ledgers are never copied or re-awarded.
+
+Before enabling account linking:
+
+1. Back up Neon and apply migrations in filename order, including `20261205000000_web_platform_bridge.sql`.
+2. Set `CREDISAFE_WEB_LINK_SECRET` to the same random 32+ character secret on Render and Vercel.
+3. Set Vercel `CREDISAFE_API_URL=https://credisafeandroid.onrender.com`.
+4. Redeploy the Android API and website.
+5. Run the explicit link + verified-history acceptance tests in `docs/UNIFIED_ACCOUNT_BRIDGE.md`.
+
+The website stores Android session tokens only in a server-issued HttpOnly cookie and makes signed server-to-server API requests. The browser never receives the Android tokens.
 
 ## Honest system limits
 
