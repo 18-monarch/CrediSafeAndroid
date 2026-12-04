@@ -24,16 +24,18 @@ class SyncWorker(
         
         return if (result.isSuccess) {
             Result.success()
+        } else if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
+            Result.retry()
         } else {
-            if (runAttemptCount < 3) {
-                Result.retry()
-            } else {
-                Result.failure()
-            }
+            // Pending rows remain in local storage and a later app/network
+            // trigger can enqueue a fresh synchronization attempt.
+            Result.failure()
         }
     }
 
     companion object {
+        private const val MAX_RETRY_ATTEMPTS = 5
+
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
