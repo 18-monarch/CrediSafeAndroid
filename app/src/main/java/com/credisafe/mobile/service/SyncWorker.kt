@@ -34,12 +34,18 @@ class SyncWorker(
             return Result.failure()
         }
 
-        // Transient server failures and partial batches stay retryable. SQLite
-        // retains FAILED/SYNCING rows and every retry re-reads the pending set.
-        return Result.retry()
+        // Transient server failures and partial batches stay retryable for a
+        // bounded window. SQLite keeps FAILED rows for the next app/network trigger.
+        return if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
+            Result.retry()
+        } else {
+            Result.failure()
+        }
     }
 
     companion object {
+        private const val MAX_RETRY_ATTEMPTS = 5
+
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
