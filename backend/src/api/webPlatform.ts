@@ -3,10 +3,56 @@ import { randomUUID } from 'node:crypto';
 import { validate as isUuid } from 'uuid';
 import db from '../db/knex.js';
 import { authMiddleware, type AuthRequest } from '../middleware/authMiddleware.js';
-import { verifyWebBridgeSignature } from '../services/webBridgeSignature.js';
+import { verifyWebBridgeSignature, verifyWebRequestSignature } from '../services/webBridgeSignature.js';
 
 const router = Router();
 router.use(authMiddleware);
+
+router.use(async (req: AuthRequest, res: Response, next) => {
+  // The initial POST /link uses its own proof because no mapping exists yet.
+  if (req.method === 'POST' && req.path === '/link') return next();
+
+  const subject = String(req.header('x-credisafe-web-subject') ?? '');
+  const timestamp = String(req.header('x-credisafe-web-timestamp') ?? '');
+  const nonce = String(req.header('x-credisafe-web-nonce') ?? '');
+  const signature = String(req.header('x-credisafe-web-signature') ?? '');
+  const secret = process.env.CREDISAFE_WEB_LINK_SECRET ?? '';
+  const path = req.originalUrl.split('?')[0];
+
+  if (!isUuid(subject) || !isUuid(nonce) || !verifyWebRequestSignature({
+    secret,
+    subject,
+    timestamp,
+    nonce,
+    method: req.method,
+    path,
+    body: req.body ?? {},
+    signature,
+  })) {
+    return fail(res, 401, 'invalid_web_request_proof', 'Website request proof is invalid or expired.');
+  }
+
+  try {
+    const link = await db('web_account_links')
+      .where({ supabase_user_id: subject, android_user_id: req.userId!, status: 'ACTIVE' })
+      .first();
+    if (!link) return fail(res, 403, 'website_account_mismatch', 'This website identity is not linked to the authenticated Android account.');
+
+    await db('web_link_nonces').insert({
+      nonce,
+      supabase_user_id: subject,
+      android_user_id: req.userId!,
+      expires_at: new Date(Date.now() + 10 * 60 * 1000),
+    });
+    await db('web_link_nonces').where('expires_at', '<', new Date(Date.now() - 10 * 60 * 1000)).del();
+    return next();
+  } catch (error: any) {
+    if (error?.code === '23505') return fail(res, 409, 'replayed_web_request', 'This website request has already been used.');
+    console.error('[web/assertion] failed', { name: error instanceof Error ? error.name : typeof error });
+    return fail(res, 503, 'web_assertion_unavailable', 'Website account authorization is temporarily unavailable.');
+  }
+});
+
 
 function fail(res: Response, status: number, code: string, message: string) {
   return res.status(status).json({ error: { code, message } });
