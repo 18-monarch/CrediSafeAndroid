@@ -4,7 +4,14 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
-const isLocalDatabase = /(?:localhost|127\\.0\\.0\\.1)(?::|\\/|$)/i.test(databaseUrl);
+const databaseHost = (() => {
+  try {
+    return new URL(databaseUrl).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+})();
+const isLocalDatabase = ['localhost', '127.0.0.1', '::1'].includes(databaseHost);
 
 const db = knex({
   client: 'pg',
