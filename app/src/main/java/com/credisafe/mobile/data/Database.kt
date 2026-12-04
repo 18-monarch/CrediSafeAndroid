@@ -784,13 +784,6 @@ class CrediSafeDb(context: Context) :
     }
 
     private fun appendRows(a: JSONArray, c: android.database.Cursor) {
-        val a = JSONArray()
-        readableDatabase.query(t, null, null, null, null, null, null).use { c ->
-            appendRows(a, c)
-        }
-    }
-
-    private fun appendRows(a: JSONArray, c: android.database.Cursor) {
         while (c.moveToNext()) {
             val o = JSONObject()
             for (i in 0 until c.columnCount) {
