@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=30",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.2",
+        "CREDISAFE_VERSION_CODE=31",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.3",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -183,7 +183,7 @@ service = require_text(
 
 backend_env = require_text(
     "backend/.env.example",
-    ["VALHALLA_BASE_URL=", "VALHALLA_CLIENT_ID=", "VALHALLA_SPEED_LIMITS_TRUSTED=false"],
+    ["VALHALLA_BASE_URL=", "VALHALLA_CLIENT_ID=", "VALHALLA_SPEED_LIMITS_TRUSTED=false", "CREDISAFE_WEB_LINK_SECRET="],
 )
 
 road_service = require_text(
@@ -223,6 +223,21 @@ workflow = require_text(
         "assembleRelease",
         "bundleRelease",
     ],
+)
+
+web_bridge_api = require_text(
+    "backend/src/api/webPlatform.ts",
+    ["router.use(authMiddleware)", "verifyWebRequestSignature", "status: 'VALIDATED'", "web_account_links"],
+)
+
+web_bridge_migration = require_text(
+    "backend/migrations/20261205000000_web_platform_bridge.sql",
+    ["CREATE TABLE IF NOT EXISTS public.web_account_links", "CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_user_external_unique", "UNVERIFIED"],
+)
+
+web_bridge_workflow = require_text(
+    ".github/workflows/publish-beta4-3.yml",
+    ["VERSION: '2.7.0-beta.4.3'", "CODE: '31'", "BETA_KEYSTORE_BASE64", "Same signing certificate as published Beta 4.2: VERIFIED", "gh release create"],
 )
 
 auth_hotfix_workflow = require_text(
@@ -276,6 +291,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.2 authentication reliability pilot verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.3 unified account bridge verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
