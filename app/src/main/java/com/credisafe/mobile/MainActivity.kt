@@ -1312,30 +1312,25 @@ private fun RewardsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: 
             }
         }
 
-        Text("PARTNER PERKS & PROGRESSION", color = GreenSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-
-        PerkCard("Fuel Partner Credit", "Level progression benefit • Subject to partner verification", "Level 2 Unlock", Icons.Default.DirectionsCar)
-        PerkCard("Toll & FASTag Benefit", "Level progression benefit • Subject to partner verification", "Level 3 Unlock", Icons.Default.Route)
-        PerkCard("Insurance Mobility Shield", "Level progression benefit • Subject to partner verification", "Level 5 Unlock", Icons.Default.Shield)
+        Text("PARTNER OFFERS", color = GreenSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = Surface1),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Text("No partner offers are available yet.", color = White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Fuel, toll/FASTag, insurance and other benefits will appear only after CrediSafe has an active partner agreement and a verified redemption integration. Your confirmed reward-point balance above comes from your account's verified progress.",
+                    color = Muted,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                )
+            }
+        }
 
         Spacer(Modifier.height(20.dp))
-    }
-}
-
-@Composable
-private fun PerkCard(title: String, desc: String, cost: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).background(Surface2, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = Green, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, color = White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(desc, color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-            }
-            Text(cost, color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Black)
-        }
     }
 }
 
