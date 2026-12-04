@@ -725,16 +725,18 @@ private fun Nav(
 private fun HomeScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: MainActivity, userId: String?, onDrive: () -> Unit) {
     val db = remember { CrediSafeDb(activity) }
     var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
+    var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
 
     LaunchedEffect(telemetry.active, userId) {
         trips = userId?.let(db::listTrips).orEmpty()
+        verifiedProgress = userId?.let(db::getVerifiedProgress)
+            ?: com.credisafe.mobile.data.VerifiedProgress()
     }
 
-    val totalXp = trips.sumOf { if (it.isAuthoritative) it.xp ?: 0 else 0 }
-    val totalPoints = trips.sumOf { if (it.isAuthoritative) it.rewardPoints ?: 0 else 0 }
-    val confirmedTrips = trips.filter { it.isAuthoritative }
-    val completedTrips = confirmedTrips.size
-    val bestScore = confirmedTrips.mapNotNull { it.safetyScore }.maxOrNull()
+    val totalXp = verifiedProgress.totalXp
+    val totalPoints = verifiedProgress.totalPoints
+    val completedTrips = verifiedProgress.verifiedTrips
+    val bestScore = verifiedProgress.bestSafetyScore
 
     LazyColumn(
         modifier.fillMaxSize().background(Night).padding(horizontal = 18.dp),
@@ -1262,14 +1264,15 @@ private fun String?.isNull_or_blank_safe(): Boolean = this == null || this.isBla
 private fun RewardsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: String?) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
-    var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
+    var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
 
     LaunchedEffect(telemetry.active, userId) {
-        trips = userId?.let(db::listTrips).orEmpty()
+        verifiedProgress = userId?.let(db::getVerifiedProgress)
+            ?: com.credisafe.mobile.data.VerifiedProgress()
     }
 
-    val points = trips.sumOf { if (it.isAuthoritative) it.rewardPoints ?: 0 else 0 }
-    val totalXp = trips.sumOf { if (it.isAuthoritative) it.xp ?: 0 else 0 }
+    val points = verifiedProgress.totalPoints
+    val totalXp = verifiedProgress.totalXp
     val levelInfo = XpEngine.calculateLevelInfo(totalXp)
 
     Column(
@@ -1552,18 +1555,19 @@ private fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
-    var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
+    var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
     var vehicles by remember { mutableStateOf(emptyList<Vehicle>()) }
     val compatibility = remember { CompatibilityChecker.check(context) }
 
     LaunchedEffect(telemetry.active, auth.getUserId()) {
         val userId = auth.getUserId()
-        trips = userId?.let(db::listTrips).orEmpty()
+        verifiedProgress = userId?.let(db::getVerifiedProgress)
+            ?: com.credisafe.mobile.data.VerifiedProgress()
         vehicles = userId?.let(db::listVehicles).orEmpty()
     }
 
-    val xp = trips.sumOf { if (it.isAuthoritative) it.xp ?: 0 else 0 }
-    val points = trips.sumOf { if (it.isAuthoritative) it.rewardPoints ?: 0 else 0 }
+    val xp = verifiedProgress.totalXp
+    val points = verifiedProgress.totalPoints
 
     Column(
         modifier.fillMaxSize().background(Night).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -1598,10 +1602,10 @@ private fun ProfileScreen(
 
         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp)) {
-                ProfileValue("Verified trips", trips.count { it.isAuthoritative }.toString())
+                ProfileValue("Verified trips", verifiedProgress.verifiedTrips.toString())
                 ProfileValue("Lifetime XP", xp.toString())
                 ProfileValue("Reward points", points.toString())
-                ProfileValue("Best verified score", trips.filter { it.isAuthoritative }.mapNotNull { it.safetyScore }.maxOrNull()?.toString() ?: "—")
+                ProfileValue("Best verified score", verifiedProgress.bestSafetyScore?.toString() ?: "—")
             }
         }
 
