@@ -4,7 +4,6 @@ import android.content.Context
 import com.credisafe.mobile.BuildConfig
 import com.credisafe.mobile.data.api.CloudApi
 import com.credisafe.mobile.data.api.EventUpload
-import com.credisafe.mobile.data.api.SyncAckRequest
 import com.credisafe.mobile.data.api.TelemetryUploadRequest
 import com.credisafe.mobile.data.api.TripUploadRequest
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -183,30 +182,33 @@ class TripSyncManager(context: Context) {
 
                 val completeResponse = api.completeTrip(trip.id)
                 val body = completeResponse.body()
-                if (completeResponse.isSuccessful && body?.success == true) {
-                    db.updateSyncStatus(trip.id, "SYNCED")
-                    if (body.authoritativeXp != null && body.authoritativePoints != null) {
-                        val finalStatus = if (body.eligible == false) "REJECTED" else "VALIDATED"
-                        val breakdownJson = try {
-                            json.encodeToString(body.breakdown)
-                        } catch (_: Exception) {
-                            ""
-                        }
-                        db.updateAuthoritativeDecision(
-                            trip.id,
-                            body.authoritativeXp,
-                            body.authoritativePoints,
-                            body.authoritativeSafetyScore ?: trip.safetyScore,
-                            finalStatus,
-                            body.eligibilityReason ?: trip.eligibilityReason,
-                            breakdownJson,
-                        )
-                    }
-                    api.acknowledgeSync(SyncAckRequest(listOf(trip.id)))
-                    syncedCount++
-                } else {
+                if (!completeResponse.isSuccessful || body?.success != true) {
                     throw Exception("Failed to complete trip: ${completeResponse.code()}")
                 }
+                // Do not mark the trip synchronized until the server's full,
+                // authoritative decision has been persisted locally.
+                val authoritativeXp = body.authoritativeXp
+                    ?: throw IllegalStateException("Server completed the trip without an authoritative XP decision.")
+                val authoritativePoints = body.authoritativePoints
+                    ?: throw IllegalStateException("Server completed the trip without an authoritative reward decision.")
+                val eligible = body.eligible
+                    ?: throw IllegalStateException("Server completed the trip without an eligibility decision.")
+                val finalStatus = if (eligible) "VALIDATED" else "REJECTED"
+                val breakdownJson = try {
+                    json.encodeToString(body.breakdown)
+                } catch (_: Exception) {
+                    ""
+                }
+                db.updateAuthoritativeDecision(
+                    trip.id,
+                    authoritativeXp,
+                    authoritativePoints,
+                    body.authoritativeSafetyScore ?: trip.safetyScore,
+                    finalStatus,
+                    body.eligibilityReason ?: trip.eligibilityReason,
+                    breakdownJson,
+                )
+                syncedCount++
             } catch (e: Exception) {
                 db.updateSyncStatus(trip.id, "FAILED")
                 lastError = e
