@@ -21,7 +21,10 @@ class SyncWorker(
     override suspend fun doWork(): Result {
         val manager = TripSyncManager(applicationContext)
         val result = manager.syncPendingTrips()
-        
+        // Refresh screens after the local trip rows have received any
+        // authoritative server decisions from this sync attempt.
+        TripSession.notifySyncFinished()
+
         if (result.isSuccess) return Result.success()
 
         val reason = result.exceptionOrNull()?.message.orEmpty()
