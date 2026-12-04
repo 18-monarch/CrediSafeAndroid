@@ -1005,6 +1005,16 @@ class TelemetryForegroundService : Service(), SensorEventListener {
         tripId?.let(db::markInterruptedTrip)
         tripId = null
         activeUserId = null
+        TripSession.update {
+            it.copy(
+                active = false,
+                lastError = if (it.active) {
+                    "Journey recording stopped unexpectedly. The interrupted journey received no XP or rewards."
+                } else {
+                    it.lastError
+                },
+            )
+        }
         liveStream.close()
         serviceScope.cancel()
         super.onDestroy()
