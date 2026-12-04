@@ -6,10 +6,12 @@ import * as telemetryService from '../services/telemetryService.js';
 import db from '../db/knex.js';
 import { getRoadContext } from '../services/roadContextService.js';
 import { issueRoadLimitProof } from '../services/roadLimitProof.js';
+import webPlatformRouter from './webPlatform.js';
 
 import { getLiveTrips, updateLiveTrip } from '../sync/liveStore.js';
 
 const router = Router();
+router.use('/web', webPlatformRouter);
 
 // 1. Auth
 router.post('/auth/session', async (req, res) => {
