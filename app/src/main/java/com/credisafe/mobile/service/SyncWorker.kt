@@ -22,20 +22,24 @@ class SyncWorker(
         val manager = TripSyncManager(applicationContext)
         val result = manager.syncPendingTrips()
         
-        return if (result.isSuccess) {
-            Result.success()
-        } else if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
-            Result.retry()
-        } else {
-            // Pending rows remain in local storage and a later app/network
-            // trigger can enqueue a fresh synchronization attempt.
-            Result.failure()
+        if (result.isSuccess) return Result.success()
+
+        val reason = result.exceptionOrNull()?.message.orEmpty()
+        if (
+            reason.contains("Sign in", ignoreCase = true) ||
+            reason.contains("session expired", ignoreCase = true)
+        ) {
+            // Authentication needs user action. A successful login enqueues a
+            // new worker; don't keep a permanently unauthenticated retry alive.
+            return Result.failure()
         }
+
+        // Transient server failures and partial batches stay retryable. SQLite
+        // retains FAILED/SYNCING rows and every retry re-reads the pending set.
+        return Result.retry()
     }
 
     companion object {
-        private const val MAX_RETRY_ATTEMPTS = 5
-
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -53,7 +57,7 @@ class SyncWorker(
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "credisafe_trip_sync",
-                ExistingWorkPolicy.KEEP,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request,
             )
         }
