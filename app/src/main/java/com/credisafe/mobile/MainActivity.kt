@@ -324,6 +324,10 @@ private fun CrediSafeApp() {
     val activity = context as MainActivity
     val auth = remember { AuthManager(context) }
     val telemetry by TripSession.state.collectAsState()
+    val localDb = remember { CrediSafeDb(context) }
+    LaunchedEffect(auth.getUserId(), telemetry.active) {
+        if (!telemetry.active) localDb.markAbandonedRecordingTrips(auth.getUserId())
+    }
     var tab by remember {
         mutableStateOf(
             if (!telemetry.active && (auth.getUserId() == null || !auth.hasSessionMaterial()))
@@ -422,10 +426,10 @@ private fun CrediSafeApp() {
                 label = "tab_change"
             ) { targetTab ->
                 when (targetTab) {
-                    Tab.HOME -> HomeScreen(Modifier, telemetry, activity) { tab = Tab.DRIVE }
+                    Tab.HOME -> HomeScreen(Modifier, telemetry, activity, auth.getUserId()) { tab = Tab.DRIVE }
                     Tab.DRIVE -> DriveScreen(Modifier, telemetry, activity, auth)
-                    Tab.TRIPS -> TripsScreen(Modifier, telemetry)
-                    Tab.REWARDS -> RewardsScreen(Modifier, telemetry)
+                    Tab.TRIPS -> TripsScreen(Modifier, telemetry, auth.getUserId())
+                    Tab.REWARDS -> RewardsScreen(Modifier, telemetry, auth.getUserId())
                     Tab.PROFILE -> ProfileScreen(Modifier, telemetry, auth, { tab = Tab.DIAGNOSTICS }, { tab = Tab.COMPATIBILITY }) {
                         tab = Tab.AUTH
                     }
@@ -718,16 +722,16 @@ private fun Nav(
 }
 
 @Composable
-private fun HomeScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: MainActivity, onDrive: () -> Unit) {
+private fun HomeScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: MainActivity, userId: String?, onDrive: () -> Unit) {
     val db = remember { CrediSafeDb(activity) }
     var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
 
-    LaunchedEffect(telemetry.active) {
-        trips = db.listTrips()
+    LaunchedEffect(telemetry.active, userId) {
+        trips = userId?.let(db::listTrips).orEmpty()
     }
 
-    val totalXp = trips.sumOf { it.xp ?: 0 }
-    val totalPoints = trips.sumOf { it.rewardPoints ?: 0 }
+    val totalXp = trips.sumOf { if (it.isAuthoritative) it.xp ?: 0 else 0 }
+    val totalPoints = trips.sumOf { if (it.isAuthoritative) it.rewardPoints ?: 0 else 0 }
     val completedTrips = trips.count { it.status == "COMPLETED" }
     val bestScore = trips.mapNotNull { it.safetyScore }.maxOrNull()
 
@@ -1032,7 +1036,7 @@ private fun VehicleSelectionCard(vehicles: List<Vehicle>, selectedId: String?, o
 }
 
 @Composable
-private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
+private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: String?) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
     var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
@@ -1040,8 +1044,8 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
     var selectedTrip by remember { mutableStateOf<TripRecord?>(null) }
     var subTab by remember { mutableIntStateOf(0) } // 0: History, 1: Leaderboard
 
-    LaunchedEffect(telemetry.active) {
-        trips = db.listTrips()
+    LaunchedEffect(telemetry.active, userId) {
+        trips = userId?.let(db::listTrips).orEmpty()
     }
 
     Column(modifier.fillMaxSize().background(Night).padding(horizontal = 18.dp)) {
@@ -1099,12 +1103,12 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
         }
     }
 
-    if (showExport) {
-        ExportDialog(db) { showExport = false }
+    if (showExport && userId != null) {
+        ExportDialog(db, userId) { showExport = false }
     }
 
-    if (selectedTrip != null) {
-        TripDetailDialog(selectedTrip!!, db) { selectedTrip = null }
+    if (selectedTrip != null && userId != null) {
+        TripDetailDialog(selectedTrip!!, db, userId) { selectedTrip = null }
     }
 }
 
@@ -1146,11 +1150,11 @@ private fun LeaderboardScreen() {
 }
 
 @Composable
-private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, onDismiss: () -> Unit) {
+private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, onDismiss: () -> Unit) {
     val clipboardManager = LocalClipboardManager.current
     var events by remember { mutableStateOf<List<DrivingEvent>>(emptyList()) }
-    LaunchedEffect(trip.id) {
-        events = db.listEvents(trip.id)
+    LaunchedEffect(trip.id, userId) {
+        events = db.listEvents(trip.id, userId)
     }
 
     val (statusLabel, statusColor) = when {
@@ -1253,17 +1257,17 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, onDismiss: () ->
 private fun String?.isNull_or_blank_safe(): Boolean = this == null || this.isBlank()
 
 @Composable
-private fun RewardsScreen(modifier: Modifier, telemetry: LiveTelemetry) {
+private fun RewardsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: String?) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
     var trips by remember { mutableStateOf(emptyList<TripRecord>()) }
 
-    LaunchedEffect(telemetry.active) {
-        trips = db.listTrips()
+    LaunchedEffect(telemetry.active, userId) {
+        trips = userId?.let(db::listTrips).orEmpty()
     }
 
-    val points = trips.sumOf { it.rewardPoints ?: 0 }
-    val totalXp = trips.sumOf { it.xp ?: 0 }
+    val points = trips.sumOf { if (it.isAuthoritative) it.rewardPoints ?: 0 else 0 }
+    val totalXp = trips.sumOf { if (it.isAuthoritative) it.xp ?: 0 else 0 }
     val levelInfo = XpEngine.calculateLevelInfo(totalXp)
 
     Column(
@@ -1551,12 +1555,12 @@ private fun ProfileScreen(
     val compatibility = remember { CompatibilityChecker.check(context) }
 
     LaunchedEffect(telemetry.active) {
-        trips = db.listTrips()
-        vehicles = db.listVehicles(auth.getUserId() ?: "")
+        trips = auth.getUserId()?.let(db::listTrips).orEmpty()
+        vehicles = auth.getUserId()?.let(db::listVehicles).orEmpty()
     }
 
-    val xp = trips.sumOf { it.xp ?: 0 }
-    val points = trips.sumOf { it.rewardPoints ?: 0 }
+    val xp = trips.sumOf { if (it.isAuthoritative) it.xp ?: 0 else 0 }
+    val points = trips.sumOf { if (it.isAuthoritative) it.rewardPoints ?: 0 else 0 }
 
     Column(
         modifier.fillMaxSize().background(Night).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -1992,7 +1996,7 @@ private fun BrandMark() {
 }
 
 @Composable
-private fun ExportDialog(db: CrediSafeDb, onDismiss: () -> Unit) {
+private fun ExportDialog(db: CrediSafeDb, userId: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2001,7 +2005,7 @@ private fun ExportDialog(db: CrediSafeDb, onDismiss: () -> Unit) {
         text = { Text("Export the actual telemetry stored on this phone as JSON.", color = Muted) },
         confirmButton = {
             Column {
-                Button(onClick = { shareFile(context, "application/json", "credisafe_export.json", db.exportJson()); onDismiss() }) { Text("Share JSON") }
+                Button(onClick = { shareFile(context, "application/json", "credisafe_export.json", db.exportJson(userId)); onDismiss() }) { Text("Share JSON") }
                 OutlinedButton(onClick = onDismiss) { Text("Cancel") }
             }
         },
