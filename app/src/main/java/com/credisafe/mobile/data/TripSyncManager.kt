@@ -133,7 +133,7 @@ class TripSyncManager(context: Context) {
                     throw Exception("Failed to create trip: ${createResponse.code()}")
                 }
 
-                val events = db.listEvents(trip.id).map {
+                val events = db.listEvents(trip.id, userId).map {
                     EventUpload(
                         timestampMs = it.timestampMs,
                         type = it.type.name,
@@ -152,7 +152,7 @@ class TripSyncManager(context: Context) {
                     }
                 }
 
-                val samples = db.listSamples(trip.id)
+                val samples = db.listSamples(trip.id, userId)
                 if (samples.isNotEmpty()) {
                     val samplesJson = json.encodeToString(samples)
                     val compressedData = CompressionUtils.compress(samplesJson)
@@ -213,8 +213,13 @@ class TripSyncManager(context: Context) {
             }
         }
 
-        return if (lastError != null && syncedCount == 0) {
-            Result.failure(lastError)
+        return if (lastError != null) {
+            Result.failure(
+                IllegalStateException(
+                    "Synchronized $syncedCount journey(s); at least one journey still requires retry.",
+                    lastError,
+                )
+            )
         } else {
             Result.success(syncedCount)
         }
