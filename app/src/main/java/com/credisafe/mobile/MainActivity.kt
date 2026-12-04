@@ -732,8 +732,9 @@ private fun HomeScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: M
 
     val totalXp = trips.sumOf { if (it.isAuthoritative) it.xp ?: 0 else 0 }
     val totalPoints = trips.sumOf { if (it.isAuthoritative) it.rewardPoints ?: 0 else 0 }
-    val completedTrips = trips.count { it.status == "COMPLETED" }
-    val bestScore = trips.mapNotNull { it.safetyScore }.maxOrNull()
+    val confirmedTrips = trips.filter { it.isAuthoritative }
+    val completedTrips = confirmedTrips.size
+    val bestScore = confirmedTrips.mapNotNull { it.safetyScore }.maxOrNull()
 
     LazyColumn(
         modifier.fillMaxSize().background(Night).padding(horizontal = 18.dp),
@@ -1595,10 +1596,10 @@ private fun ProfileScreen(
 
         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp)) {
-                ProfileValue("Completed trips", trips.count { it.status == "COMPLETED" }.toString())
+                ProfileValue("Verified trips", trips.count { it.isAuthoritative }.toString())
                 ProfileValue("Lifetime XP", xp.toString())
                 ProfileValue("Reward points", points.toString())
-                ProfileValue("Best score", trips.mapNotNull { it.safetyScore }.maxOrNull()?.toString() ?: "—")
+                ProfileValue("Best verified score", trips.filter { it.isAuthoritative }.mapNotNull { it.safetyScore }.maxOrNull()?.toString() ?: "—")
             }
         }
 
