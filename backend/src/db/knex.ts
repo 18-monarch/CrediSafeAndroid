@@ -3,11 +3,21 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+const databaseUrl = process.env.DATABASE_URL ?? '';
+const isLocalDatabase = /(?:localhost|127\\.0\\.0\\.1)(?::|\\/|$)/i.test(databaseUrl);
+
 const db = knex({
   client: 'pg',
   connection: {
     connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_URL?.includes('localhost') ? false : { rejectUnauthorized: false }
+    // Verify remote database certificates. Providers with a private CA can
+    // supply the PEM bundle via DATABASE_CA_CERT.
+    ssl: isLocalDatabase
+      ? false
+      : {
+          rejectUnauthorized: true,
+          ...(process.env.DATABASE_CA_CERT ? { ca: process.env.DATABASE_CA_CERT } : {}),
+        },
   },
   pool: { min: 2, max: 10 }
 });
