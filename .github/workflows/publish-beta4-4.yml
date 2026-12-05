@@ -25,7 +25,8 @@ concurrency:
 
 jobs:
   beta4_4:
-    if: github.ref == 'refs/heads/main'
+    # Immutable historical release: only run on the exact commit that published Beta 4.4.
+    if: github.ref == 'refs/heads/main' && github.sha == '459692e98c18e42b463e99a5d43ee34c456e966e'
     runs-on: ubuntu-latest
     env:
       VERSION: '2.7.0-beta.4.4'
