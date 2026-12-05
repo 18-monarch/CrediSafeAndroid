@@ -138,6 +138,7 @@ export function deriveAuthoritativeTripMetricsV1(
 
   const fixMap = new Map<number, TelemetrySampleV2>();
   let accurateCoordinateSamples = 0;
+  let previousLocationTimestampMs = -1;
   for (const sample of coordinateSamples) {
     const latitude = numeric(sample.latitude);
     const longitude = numeric(sample.longitude);
@@ -149,6 +150,10 @@ export function deriveAuthoritativeTripMetricsV1(
       integrityFlags.add('GPS_COORDINATE_OR_TIMESTAMP_INVALID');
       continue;
     }
+    if (locationTimestampMs < previousLocationTimestampMs - 1_000) {
+      integrityFlags.add('GPS_FIX_TIME_REGRESSION');
+    }
+    previousLocationTimestampMs = Math.max(previousLocationTimestampMs, locationTimestampMs);
     if (accuracy == null || accuracy < 0 || accuracy > 70) continue;
     accurateCoordinateSamples++;
     const candidate = sample;
