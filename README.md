@@ -1,4 +1,4 @@
-# CrediSafe Android v2.7 — Open Mobility Beta 4.3
+# CrediSafe Android v2.7 — Open Mobility Beta 4.4
 
 CrediSafe is a native Android telematics beta for recording journeys, rejecting non-driving activity, estimating driving safety, and synchronizing server-authoritative XP.
 
@@ -11,6 +11,9 @@ CrediSafe is a native Android telematics beta for recording journeys, rejecting 
 - Hashes passwords with bcrypt and verifies them on login.
 - Strengthens JWT validation, rate limiting, HTTP headers, CORS, and live-dashboard access.
 - Keeps overspeed penalties disabled unless a fresh, concrete speed limit is explicitly trusted.
+- Derives reward-bearing distance and evidence-covered duration from persisted GPS fixes on the server.
+- Rejects missing GPS-fix timestamps, impossible GPS jumps, poor timestamp coverage and long evidence gaps before XP awards.
+- Returns server-derived distance/duration so the app replaces provisional local values.
 - Keeps server safety/XP results authoritative and ledger writes idempotent.
 
 ## Architecture
@@ -34,8 +37,8 @@ Map tiles never decide safety or XP. A tile outage cannot invalidate a trip. Roa
 
 ```text
 Package: com.credisafe.mobile
-Version: 2.7.0-beta.4.3
-Version code: 31
+Version: 2.7.0-beta.4.4
+Version code: 32
 Minimum Android: Android 8.0 / API 26
 Default API: https://credisafeandroid.onrender.com/v1/
 ```

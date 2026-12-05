@@ -143,7 +143,16 @@ router.post('/trips/:tripId/complete', authMiddleware, async (req: AuthRequest, 
     const result = await tripService.completeTrip(tripId, req.userId!);
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const needsGpsSchemaUpgrade = String(err?.message || '').startsWith('GPS_FIX_TIMESTAMP_REQUIRED');
+    res.status(needsGpsSchemaUpgrade ? 409 : 500).json({
+      error: {
+        code: needsGpsSchemaUpgrade ? 'gps_fix_timestamp_required' : 'server_error',
+        message: needsGpsSchemaUpgrade
+          ? 'Update CrediSafe Android to Beta 4.4 before synchronizing this journey.'
+          : err.message,
+      },
+      ...(needsGpsSchemaUpgrade ? { minimumAppVersion: '2.7.0-beta.4.4' } : {}),
+    });
   }
 });
 

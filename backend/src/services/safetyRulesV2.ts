@@ -10,9 +10,14 @@ export const SAFETY_RULESET_V2 = 'SAFETY_RULESET_V2_PILOT';
 const MAX_DECODED_BYTES = 25_000_000;
 const MIN_RECORDED_SAMPLES = 10;
 const EVIDENCE_WINDOW_MS = 1500;
+export const GPS_METRICS_RULESET_V1 = 'GPS_METRICS_RULESET_V1';
 
 export interface TelemetrySampleV2 {
   timestampMs: number;
+  /** Wall-clock time of the Android fused GPS fix, distinct from sensor sample time. */
+  locationTimestampMs?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
   accuracyM?: number | null;
   speedKmh?: number | null;
   longAcc?: number | null;
@@ -83,6 +88,179 @@ function gpsFixQuality(accuracyM: number | null): number {
   if (accuracyM <= 40) return .65;
   if (accuracyM <= 70) return .45;
   return .2;
+}
+
+
+export interface AuthoritativeTripMetricsV1 {
+  rulesetVersion: typeof GPS_METRICS_RULESET_V1;
+  distanceM: number;
+  durationMs: number;
+  startedAtMs: number;
+  endedAtMs: number;
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  gpsQuality: number;
+  validGpsFixCount: number;
+  gpsSampleCoverage: number;
+  temporalCoverage: number;
+  integrityFlags: string[];
+}
+
+function haversineMeters(a: TelemetrySampleV2, b: TelemetrySampleV2): number {
+  const lat1 = Number(a.latitude) * Math.PI / 180;
+  const lat2 = Number(b.latitude) * Math.PI / 180;
+  const dLat = lat2 - lat1;
+  const dLon = (Number(b.longitude) - Number(a.longitude)) * Math.PI / 180;
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, h))));
+}
+
+/**
+ * Derive reward-bearing distance and active duration from persisted GPS fixes.
+ * Client summary fields are deliberately not inputs to this calculation.
+ * GPS timestamps are captured from Location.time, not the 10 Hz sensor clock.
+ */
+export function deriveAuthoritativeTripMetricsV1(
+  trip: { started_at?: string | Date | null; ended_at?: string | Date | null },
+  samples: TelemetrySampleV2[],
+): AuthoritativeTripMetricsV1 {
+  const integrityFlags = new Set<string>();
+  const coordinateSamples = samples.filter(sample =>
+    sample.latitude != null || sample.longitude != null
+  );
+
+  if (coordinateSamples.some(sample => numeric(sample.locationTimestampMs) == null)) {
+    throw new Error(
+      'GPS_FIX_TIMESTAMP_REQUIRED: Update CrediSafe Android to Beta 4.4 before synchronizing this journey.'
+    );
+  }
+
+  const fixMap = new Map<number, TelemetrySampleV2>();
+  let accurateCoordinateSamples = 0;
+  let previousLocationTimestampMs = -1;
+  for (const sample of coordinateSamples) {
+    const latitude = numeric(sample.latitude);
+    const longitude = numeric(sample.longitude);
+    const accuracy = numeric(sample.accuracyM);
+    const locationTimestampMs = numeric(sample.locationTimestampMs);
+    if (latitude == null || longitude == null ||
+        latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180 ||
+        locationTimestampMs == null || locationTimestampMs <= 0) {
+      integrityFlags.add('GPS_COORDINATE_OR_TIMESTAMP_INVALID');
+      continue;
+    }
+    if (locationTimestampMs < previousLocationTimestampMs - 1_000) {
+      integrityFlags.add('GPS_FIX_TIME_REGRESSION');
+    }
+    previousLocationTimestampMs = Math.max(previousLocationTimestampMs, locationTimestampMs);
+    if (accuracy == null || accuracy < 0 || accuracy > 70) continue;
+    accurateCoordinateSamples++;
+    const candidate = sample;
+    const existing = fixMap.get(locationTimestampMs);
+    if (!existing) {
+      fixMap.set(locationTimestampMs, candidate);
+      continue;
+    }
+    const disagreement = haversineMeters(existing, candidate);
+    if (disagreement > 5) {
+      integrityFlags.add('GPS_FIX_TIMESTAMP_CONFLICT');
+      continue;
+    }
+    if ((numeric(candidate.accuracyM) ?? 1_000) < (numeric(existing.accuracyM) ?? 1_000)) {
+      fixMap.set(locationTimestampMs, candidate);
+    }
+  }
+
+  const fixes = [...fixMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([locationTimestampMs, sample]) => ({ ...sample, locationTimestampMs }));
+
+  const gpsSampleCoverage = samples.length
+    ? accurateCoordinateSamples / samples.length
+    : 0;
+  if (gpsSampleCoverage < 0.80) integrityFlags.add('GPS_SAMPLE_COVERAGE_LOW');
+  if (fixes.length < 3) integrityFlags.add('GPS_FIXES_INSUFFICIENT');
+
+  const startedAtMs = fixes[0]?.locationTimestampMs ?? 0;
+  const endedAtMs = fixes[fixes.length - 1]?.locationTimestampMs ?? 0;
+  const tripStartMs = trip.started_at ? new Date(trip.started_at).getTime() : NaN;
+  const tripEndMs = trip.ended_at ? new Date(trip.ended_at).getTime() : NaN;
+  if (!Number.isFinite(tripStartMs) || !Number.isFinite(tripEndMs) || tripEndMs < tripStartMs) {
+    integrityFlags.add('TRIP_BOUNDARY_INVALID');
+  } else {
+    if (startedAtMs && Math.abs(startedAtMs - tripStartMs) > 30_000) {
+      integrityFlags.add('GPS_TRIP_START_MISMATCH');
+    }
+    if (endedAtMs && Math.abs(endedAtMs - tripEndMs) > 30_000) {
+      integrityFlags.add('GPS_TRIP_END_MISMATCH');
+    }
+  }
+
+  let distanceM = 0;
+  let coveredDurationMs = 0;
+  let maxSpeedKmh = 0;
+  let distanceSegments = 0;
+  const MAX_FIX_GAP_MS = 15_000;
+
+  for (let index = 1; index < fixes.length; index++) {
+    const previous = fixes[index - 1];
+    const current = fixes[index];
+    const dtMs = Number(current.locationTimestampMs) - Number(previous.locationTimestampMs);
+    if (!Number.isFinite(dtMs) || dtMs <= 0) {
+      integrityFlags.add('GPS_FIX_TIME_NOT_MONOTONIC');
+      continue;
+    }
+    if (dtMs > MAX_FIX_GAP_MS) {
+      integrityFlags.add('GPS_COVERAGE_GAP');
+      continue;
+    }
+
+    coveredDurationMs += dtMs;
+    const segmentM = haversineMeters(previous, current);
+    const previousAccuracy = numeric(previous.accuracyM) ?? 70;
+    const currentAccuracy = numeric(current.accuracyM) ?? 70;
+    const noiseFloorM = Math.max(1.5, (previousAccuracy + currentAccuracy) * 0.10);
+    if (segmentM < noiseFloorM) continue;
+
+    const segmentSpeedKmh = segmentM / (dtMs / 1000) * 3.6;
+    if (!Number.isFinite(segmentSpeedKmh) || segmentSpeedKmh > 220) {
+      integrityFlags.add('GPS_IMPOSSIBLE_SEGMENT');
+      continue;
+    }
+    distanceM += segmentM;
+    maxSpeedKmh = Math.max(maxSpeedKmh, segmentSpeedKmh);
+    distanceSegments++;
+  }
+
+  const wallDurationMs = Math.max(0, endedAtMs - startedAtMs);
+  const temporalCoverage = wallDurationMs > 0
+    ? Math.min(1, coveredDurationMs / wallDurationMs)
+    : 0;
+  if (temporalCoverage < 0.70) integrityFlags.add('GPS_TEMPORAL_COVERAGE_LOW');
+  if (distanceSegments === 0) integrityFlags.add('GPS_MOVEMENT_NOT_ESTABLISHED');
+
+  const gpsQuality = fixes.length
+    ? clamp(fixes.reduce((sum, sample) => sum + gpsFixQuality(numeric(sample.accuracyM)), 0) / fixes.length)
+    : 0;
+  const avgSpeedKmh = coveredDurationMs > 0
+    ? distanceM / (coveredDurationMs / 1000) * 3.6
+    : 0;
+
+  return {
+    rulesetVersion: GPS_METRICS_RULESET_V1,
+    distanceM: Math.round(distanceM * 10) / 10,
+    durationMs: Math.trunc(coveredDurationMs),
+    startedAtMs,
+    endedAtMs,
+    avgSpeedKmh: Math.round(avgSpeedKmh * 100) / 100,
+    maxSpeedKmh: Math.round(maxSpeedKmh * 100) / 100,
+    gpsQuality,
+    validGpsFixCount: fixes.length,
+    gpsSampleCoverage: Math.round(gpsSampleCoverage * 10_000) / 10_000,
+    temporalCoverage: Math.round(temporalCoverage * 10_000) / 10_000,
+    integrityFlags: [...integrityFlags],
+  };
 }
 
 export function corroborateSafetyV2(

@@ -183,6 +183,12 @@ class TripSyncManager(context: Context) {
                 val completeResponse = api.completeTrip(trip.id)
                 val body = completeResponse.body()
                 if (!completeResponse.isSuccessful || body?.success != true) {
+                    val errorBody = completeResponse.errorBody()?.string().orEmpty()
+                    if (completeResponse.code() == 409 && errorBody.contains("gps_fix_timestamp_required")) {
+                        throw IllegalStateException(
+                            "This journey was recorded before GPS-fix timestamps were supported. Update to Beta 4.4 and record a new journey; old pending GPS samples cannot be retroactively verified."
+                        )
+                    }
                     throw Exception("Failed to complete trip: ${completeResponse.code()}")
                 }
                 // Do not mark the trip synchronized until the server's full,
@@ -191,6 +197,10 @@ class TripSyncManager(context: Context) {
                     ?: throw IllegalStateException("Server completed the trip without an authoritative XP decision.")
                 val authoritativePoints = body.authoritativePoints
                     ?: throw IllegalStateException("Server completed the trip without an authoritative reward decision.")
+                val authoritativeDistanceM = body.authoritativeDistanceM
+                    ?: throw IllegalStateException("Server completed the trip without server-derived distance.")
+                val authoritativeDurationMs = body.authoritativeDurationMs
+                    ?: throw IllegalStateException("Server completed the trip without server-derived duration.")
                 val eligible = body.eligible
                     ?: throw IllegalStateException("Server completed the trip without an eligibility decision.")
                 val finalStatus = if (eligible) "VALIDATED" else "REJECTED"
@@ -207,6 +217,8 @@ class TripSyncManager(context: Context) {
                     finalStatus,
                     body.eligibilityReason ?: trip.eligibilityReason,
                     breakdownJson,
+                    distanceM = authoritativeDistanceM,
+                    durationMs = authoritativeDurationMs,
                 )
                 syncedCount++
             } catch (e: Exception) {

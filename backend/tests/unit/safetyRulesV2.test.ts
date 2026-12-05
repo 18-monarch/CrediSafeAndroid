@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { issueRoadLimitProof } from '../../src/services/roadLimitProof.js';
 process.env.ROAD_LIMIT_PROOF_SECRET = 'unit-test-proof-signing-key-never-used-in-production';
 import {
-  SAFETY_RULESET_V2, decodeTelemetryV2, corroborateSafetyV2,
+  SAFETY_RULESET_V2, decodeTelemetryV2, corroborateSafetyV2, deriveAuthoritativeTripMetricsV1,
   type TelemetrySampleV2,
 } from '../../src/services/safetyRulesV2.js';
 
@@ -135,5 +135,71 @@ describe('Safety Rules v2 proof-based scoring', () => {
     const out = corroborateSafetyV2(trip, [e, e], samples(-4));
     assert.equal(out.score, 93);
     assert.equal(out.confirmedEvents, 1);
+  });
+});
+
+
+describe('Server-derived GPS distance and duration', () => {
+  const gpsStart = Date.parse('2026-10-24T08:00:00.000Z');
+  function routeSamples(options: { count?: number; missingLocationTime?: boolean; gapAt?: number; teleportAt?: number } = {}) {
+    const count = options.count ?? 121;
+    const longitudePerFiveMeters = 5 / (111_320 * Math.cos(19.0 * Math.PI / 180));
+    return Array.from({ length: count }, (_, index) => {
+      const timestamp = gpsStart + index * 1000 + (options.gapAt != null && index > options.gapAt ? 30_000 : 0);
+      const longitude = 72.0 + index * longitudePerFiveMeters +
+        (options.teleportAt === index ? 0.05 : 0);
+      return {
+        timestampMs: timestamp,
+        locationTimestampMs: options.missingLocationTime ? undefined :
+          timestamp + (options.gapAt === index ? 30_000 : 0),
+        latitude: 19.0,
+        longitude,
+        accuracyM: 8,
+        speedKmh: options.teleportAt === index ? 0 : 18,
+        longAcc: 0,
+        latAcc: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+      } as TelemetrySampleV2;
+    });
+  }
+  const tripWindow = {
+    started_at: new Date(gpsStart),
+    ended_at: new Date(gpsStart + 120_000),
+  };
+
+  it('derives distance and duration from GPS fixes, not caller summaries', () => {
+    const result = deriveAuthoritativeTripMetricsV1(
+      { ...tripWindow, clientDistanceM: 99_999, clientDurationMs: 7_200_000 } as any,
+      routeSamples(),
+    );
+    assert.ok(result.distanceM >= 590 && result.distanceM <= 610);
+    assert.equal(result.durationMs, 120_000);
+    assert.equal(result.validGpsFixCount, 121);
+    assert.equal(result.integrityFlags.length, 0);
+  });
+
+  it('requires a GPS-fix timestamp from the updated Android telemetry schema', () => {
+    assert.throws(
+      () => deriveAuthoritativeTripMetricsV1(tripWindow, routeSamples({ missingLocationTime: true })),
+      /GPS_FIX_TIMESTAMP_REQUIRED/,
+    );
+  });
+
+  it('marks long GPS gaps as insufficient temporal coverage instead of awarding idle duration', () => {
+    const samples = routeSamples({ gapAt: 59 });
+    const result = deriveAuthoritativeTripMetricsV1(tripWindow, samples);
+    assert.ok(result.integrityFlags.includes('GPS_COVERAGE_GAP'));
+    assert.ok(result.durationMs < result.endedAtMs - result.startedAtMs);
+  });
+
+  it('flags impossible GPS jumps and does not include the jump in distance', () => {
+    const result = deriveAuthoritativeTripMetricsV1(
+      tripWindow,
+      routeSamples({ teleportAt: 60 }),
+    );
+    assert.ok(result.integrityFlags.includes('GPS_IMPOSSIBLE_SEGMENT'));
+    assert.ok(result.distanceM < 1_000);
   });
 });

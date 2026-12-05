@@ -1,0 +1,199 @@
+name: Publish Signed CrediSafe Beta 4.4
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-beta4-4.yml'
+      - 'gradle.properties'
+      - 'backend/src/**'
+      - 'backend/tests/**'
+      - 'backend/package-lock.json'
+      - 'app/build.gradle.kts'
+      - 'app/src/main/**'
+      - 'scripts/verify-distribution.py'
+      - 'README.md'
+      - 'docs/DISTRIBUTION_V2_7.md'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: signed-credisafe-beta-4-4
+  cancel-in-progress: false
+
+jobs:
+  beta4_4:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: '2.7.0-beta.4.4'
+      CODE: '32'
+      APK: 'CrediSafe-2.7.0-beta.4.4.apk'
+      AAB: 'CrediSafe-2.7.0-beta.4.4.aab'
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify immutable release version and prevent duplicate publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx 'CREDISAFE_VERSION_CODE=32' gradle.properties
+          grep -Fx 'CREDISAFE_VERSION_NAME=2.7.0-beta.4.4' gradle.properties
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::The v$VERSION release already exists. Releases are immutable; increment the version instead."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Backend typecheck, unit tests and production security audit
+        working-directory: backend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test:unit
+          npm audit --omit=dev
+
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'platform-tools'
+
+      - name: Install Android 37 SDK and Build Tools
+        run: android sdk install --canary platforms/android-37 build-tools/36.0.0
+
+      - name: Distribution and account-bridge preflight
+        run: python3 scripts/verify-distribution.py
+
+      - name: Restore original beta signing certificate
+        env:
+          BETA_KEYSTORE_BASE64: ${{ secrets.BETA_KEYSTORE_BASE64 }}
+          BETA_STORE_PASSWORD: ${{ secrets.BETA_STORE_PASSWORD }}
+          BETA_KEY_ALIAS: ${{ secrets.BETA_KEY_ALIAS }}
+          BETA_KEY_PASSWORD: ${{ secrets.BETA_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$BETA_KEYSTORE_BASE64"
+          test -n "$BETA_STORE_PASSWORD"
+          test -n "$BETA_KEY_ALIAS"
+          test -n "$BETA_KEY_PASSWORD"
+          mkdir -p .signing
+          printf '%s' "$BETA_KEYSTORE_BASE64" | base64 --decode > .signing/credisafe-beta.keystore
+          printf 'storeFile=.signing/credisafe-beta.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$BETA_STORE_PASSWORD" "$BETA_KEY_ALIAS" "$BETA_KEY_PASSWORD" > signing.properties
+          chmod 600 signing.properties .signing/credisafe-beta.keystore
+
+      - name: Configure production API endpoints
+        shell: bash
+        run: |
+          printf '%s\n' \
+            'CREDISAFE_API_DEBUG_URL=https://credisafeandroid.onrender.com/v1/' \
+            'CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/' \
+            > local.properties
+
+      - name: Build and test signed APK/AAB
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew clean test assembleRelease bundleRelease
+
+      - name: Verify package metadata and signing continuity with Beta 4.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p release-output reference-beta4-3
+          cp app/build/outputs/apk/release/app-release.apk "release-output/$APK"
+          cp app/build/outputs/bundle/release/app-release.aab "release-output/$AAB"
+
+          "$TOOLS/apksigner" verify --verbose --print-certs "release-output/$APK"
+          BADGING="$("$TOOLS/aapt" dump badging "release-output/$APK" | grep '^package:')"
+          echo "$BADGING"
+          [[ "$BADGING" == *"name='com.credisafe.mobile'"* ]]
+          [[ "$BADGING" == *"versionCode='$CODE'"* ]]
+          [[ "$BADGING" == *"versionName='$VERSION'"* ]]
+
+          gh release download v2.7.0-beta.4.3 \
+            --pattern 'CrediSafe-2.7.0-beta.4.3.apk' \
+            --dir reference-beta4-3
+
+          OLD_CERT="$("$TOOLS/apksigner" verify --print-certs reference-beta4-3/CrediSafe-2.7.0-beta.4.3.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+          NEW_CERT="$("$TOOLS/apksigner" verify --print-certs "release-output/$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+          test -n "$OLD_CERT"
+          test -n "$NEW_CERT"
+          test "$OLD_CERT" = "$NEW_CERT"
+          echo "Same signing certificate as published Beta 4.3: VERIFIED"
+
+      - name: Generate and verify release checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd release-output
+            sha256sum "$APK" "$AAB" > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Upload signed beta artifacts for QA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrediSafe-2.7.0-beta.4.4
+          path: release-output/*
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish immutable GitHub prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > RELEASE_NOTES.md <<'EOF'
+          # CrediSafe v2.7.0 Beta 4.4 — Unified Account Bridge Pilot
+
+          This is a signed Android testing prerelease built from the unified website-account bridge source.
+
+          ## What's included
+          - Server-derived GPS distance and evidence-covered duration from persisted, timestamped GPS fixes.
+          - GPS integrity and temporal-coverage gates before eligibility or XP.
+          - All Beta 4.3 Android trip collection, mobility classification, and server-authoritative XP/reward behaviour.
+          - Server-side website account link API with explicit authenticated account linking.
+          - Additive account-link and vehicle reconciliation schema.
+          - Read-only website access to server-validated Android trips and verified progression.
+          - Website profile and vehicle changes are proxied to the canonical Android API after linking.
+
+          ## Important migration requirements
+          - The Neon migration `20261205000000_web_platform_bridge.sql` must be applied before enabling the website link flow.
+          - Render and Vercel must have the same random 32+ character `CREDISAFE_WEB_LINK_SECRET`.
+          - Vercel must set `CREDISAFE_API_URL` to the deployed Android API origin.
+          - Existing website and Android accounts are not automatically merged by email.
+          - The website keeps Supabase sign-in during this transition; the user must explicitly authenticate the Android account to link it.
+          - Existing trips, XP and reward ledgers are not copied or re-awarded.
+          - Trips recorded on older Beta 4.3 clients must be upgraded and re-recorded with GPS-fix timestamps to qualify under the new scoring contract.
+          - Website-imported vehicles remain unverified until an official registry integration exists.
+
+          ## Installation
+          Update over Beta 4.3. Do not uninstall the previous app or clear its storage.
+          EOF
+          gh release create "v$VERSION" \
+            "release-output/$APK" \
+            "release-output/$AAB" \
+            release-output/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" \
+            --title "CrediSafe v$VERSION — Unified Account Bridge Pilot" \
+            --notes-file RELEASE_NOTES.md \
+            --prerelease
+
+          echo "APK: https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$APK"

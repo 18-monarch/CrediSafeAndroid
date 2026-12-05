@@ -180,6 +180,8 @@ data class UploadResponse(
     val authoritativeXp: Int? = null,
     val authoritativePoints: Int? = null,
     val authoritativeSafetyScore: Int? = null,
+    val authoritativeDistanceM: Double? = null,
+    val authoritativeDurationMs: Long? = null,
     val engineVersion: String? = null,
     val eligible: Boolean? = null,
     val eligibilityReason: String? = null,

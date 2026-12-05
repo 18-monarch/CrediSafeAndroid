@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=31",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.3",
+        "CREDISAFE_VERSION_CODE=32",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.4",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -178,7 +178,21 @@ service = require_text(
         "RoadContextRepository",
         "ROAD_CONTEXT_MIN_REFRESH_MS",
         "TripValidityEngine.assess",
+        "locationTimestampMs = location?.time",
     ],
+)
+
+telemetry_model = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/Models.kt",
+    ["locationTimestampMs: Long? = null"],
+)
+telemetry_sync = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
+    ["authoritativeDistanceM", "authoritativeDurationMs"],
+)
+gps_metrics = require_text(
+    "backend/src/services/safetyRulesV2.ts",
+    ["GPS_METRICS_RULESET_V1", "deriveAuthoritativeTripMetricsV1", "locationTimestampMs"],
 )
 
 backend_env = require_text(
@@ -236,8 +250,8 @@ web_bridge_migration = require_text(
 )
 
 web_bridge_workflow = require_text(
-    ".github/workflows/publish-beta4-3.yml",
-    ["VERSION: '2.7.0-beta.4.3'", "CODE: '31'", "BETA_KEYSTORE_BASE64", "Same signing certificate as published Beta 4.2: VERIFIED", "gh release create"],
+    ".github/workflows/publish-beta4-4.yml",
+    ["VERSION: '2.7.0-beta.4.4'", "CODE: '32'", "BETA_KEYSTORE_BASE64", "Same signing certificate as published Beta 4.3: VERIFIED", "gh release create"],
 )
 
 auth_hotfix_workflow = require_text(
@@ -291,6 +305,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.3 unified account bridge verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.4 unified account bridge verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")

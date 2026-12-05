@@ -6,7 +6,7 @@ import {
   calculateLevelFromTotalXp,
   evaluateXpDecision,
 } from './xpEngineService.js';
-import { SAFETY_RULESET_V2, decodeTelemetryV2, corroborateSafetyV2 } from './safetyRulesV2.js';
+import { SAFETY_RULESET_V2, GPS_METRICS_RULESET_V1, decodeTelemetryV2, corroborateSafetyV2, deriveAuthoritativeTripMetricsV1 } from './safetyRulesV2.js';
 
 export interface CreateTripRequest {
   tripId: string;
@@ -212,6 +212,8 @@ export async function completeTrip(tripId: string, userId: string) {
         authoritativeXp: safeNumber(trip.xp),
         authoritativePoints: safeNumber(trip.reward_points),
         authoritativeSafetyScore: safeNumber(trip.safety_score),
+        authoritativeDistanceM: safeNumber(trip.distance_m),
+        authoritativeDurationMs: safeNumber(trip.duration_ms),
         engineVersion: trip.engine_version || XP_RULESET_V1.version,
         eligible: trip.status === 'VALIDATED',
         eligibilityReason: trip.eligibility_reason || null,
@@ -236,6 +238,7 @@ export async function completeTrip(tripId: string, userId: string) {
     // rejected just because mobile data was temporarily offline.
     const telemetryAsset = await trx('telemetry_assets').where({ trip_id: tripId }).first();
     const evidenceSamples = decodeTelemetryV2(telemetryAsset || {});
+    const gpsMetrics = deriveAuthoritativeTripMetricsV1(trip, evidenceSamples);
     const verifiedSafety = corroborateSafetyV2(trip, events, evidenceSamples);
     // No motion/orientation evidence must never be mistaken for flawless
     // driving simply because no harsh-motion events were detected.
@@ -243,19 +246,31 @@ export async function completeTrip(tripId: string, userId: string) {
       verifiedSafety.gpsQuality < 0.45 ||
       verifiedSafety.telemetryQuality < 0.60 ||
       verifiedSafety.motionCoverage < 0.60;
+    const gpsIntegrityFailed = gpsMetrics.integrityFlags.length > 0;
     const checkedTrip = {
       ...trip,
+      distance_m: gpsMetrics.distanceM,
+      duration_ms: gpsMetrics.durationMs,
+      started_at: gpsMetrics.startedAtMs ? new Date(gpsMetrics.startedAtMs).toISOString() : trip.started_at,
+      ended_at: gpsMetrics.endedAtMs ? new Date(gpsMetrics.endedAtMs).toISOString() : trip.ended_at,
       telemetry_quality: verifiedSafety.telemetryQuality,
-      trip_classification: insufficientEvidence ? 'SUSPICIOUS' : trip.trip_classification,
-      eligibility_reason: insufficientEvidence
-        ? 'Insufficient reliable GPS, sensor sampling, or phone orientation evidence for confirmed driving rewards.'
+      anti_gaming_flags_json: JSON.stringify([
+        ...(() => { try { const parsed = JSON.parse(trip.anti_gaming_flags_json || '[]'); return Array.isArray(parsed) ? parsed : []; } catch { return []; } })(),
+        ...gpsMetrics.integrityFlags.map(flag => 'server_gps_integrity:' + flag),
+      ]),
+      trip_classification: (insufficientEvidence || gpsIntegrityFailed) ? 'SUSPICIOUS' : trip.trip_classification,
+      eligibility_reason: (insufficientEvidence || gpsIntegrityFailed)
+        ? 'The server could not establish sufficient trustworthy GPS, sensor, or orientation evidence for a confirmed driving reward.'
         : trip.eligibility_reason,
     };
     const checkedMetrics = {
       ...(metrics || {}),
-      gps_quality: Math.min(safeNumber(metrics?.gps_quality), verifiedSafety.gpsQuality),
+      avg_speed_kmh: gpsMetrics.avgSpeedKmh,
+      max_speed_kmh: gpsMetrics.maxSpeedKmh,
+      gps_quality: gpsMetrics.gpsQuality,
+      sensor_quality: verifiedSafety.motionCoverage,
     };
-    const safetyRulesetVersion = SAFETY_RULESET_V2 + '|' + XP_RULESET_V1.version;
+    const safetyRulesetVersion = SAFETY_RULESET_V2 + '|' + GPS_METRICS_RULESET_V1 + '|' + XP_RULESET_V1.version;
     const awardAt = new Date();
 
     // Daily and weekly limits are evaluated when the server issues XP.
@@ -307,12 +322,23 @@ export async function completeTrip(tripId: string, userId: string) {
     const finalStatus = isEligible ? 'VALIDATED' : 'REJECTED';
 
     await trx('trips').where({ id: tripId }).update({
+      started_at: checkedTrip.started_at,
+      ended_at: checkedTrip.ended_at,
+      distance_m: gpsMetrics.distanceM,
+      duration_ms: gpsMetrics.durationMs,
       status: finalStatus,
       xp: decision.confirmedXp,
       reward_points: decision.rewardPoints,
       safety_score: decision.serverSafetyScore,
       eligibility_reason: decision.reason || null,
       engine_version: safetyRulesetVersion,
+    });
+
+    await trx('trip_metrics').where({ trip_id: tripId }).update({
+      avg_speed_kmh: gpsMetrics.avgSpeedKmh,
+      max_speed_kmh: gpsMetrics.maxSpeedKmh,
+      gps_quality: gpsMetrics.gpsQuality,
+      sensor_quality: verifiedSafety.motionCoverage,
     });
 
     let newTotalXp = userTotalXp;
@@ -394,6 +420,8 @@ export async function completeTrip(tripId: string, userId: string) {
       authoritativeXp: decision.confirmedXp,
       authoritativePoints: decision.rewardPoints,
       authoritativeSafetyScore: decision.serverSafetyScore,
+      authoritativeDistanceM: gpsMetrics.distanceM,
+      authoritativeDurationMs: gpsMetrics.durationMs,
       engineVersion: safetyRulesetVersion,
       eligible: decision.eligible,
       eligibilityReason: decision.reason || null,

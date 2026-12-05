@@ -53,6 +53,8 @@ data class SensorSample(
     val verticalAcc: Double? = null,
     val jerkLong: Double? = null,
     val jerkLat: Double? = null,
+    /** Epoch time of the fused GPS fix; timestampMs remains the sensor sample clock. */
+    val locationTimestampMs: Long? = null,
 )
 
 data class TripSummary(
