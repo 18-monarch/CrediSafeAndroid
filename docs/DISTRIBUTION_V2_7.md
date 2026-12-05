@@ -1,13 +1,13 @@
-# Distribution v2.7 — Beta 4.3
+# Distribution v2.7 — Beta 4.4
 
 - Package: `com.credisafe.mobile`
-- Version: `2.7.0-beta.4.3`
-- Version code: `31`
+- Version: `2.7.0-beta.4.4`
+- Version code: `32`
 - Minimum Android: Android 8.0 / API 26
 
-Beta 4.3 contains the unified website account bridge on the API side. It does not change Android trip scoring or award rules. Existing Android users keep their user IDs, trips, XP and reward ledgers.
+Beta 4.4 contains the unified website account bridge on the API side. It records the fused GPS fix timestamp separately from the 10 Hz sensor clock. The backend derives route distance and evidence-covered duration from persisted GPS fixes; client-supplied distance and duration are not used for eligibility or XP. Existing Android users keep their user IDs, trips, XP and reward ledgers.
 
-The signed APK/AAB release workflow runs backend typecheck/tests/audit, Android unit tests, the distribution preflight, package ID/version checks, signing-certificate continuity against published Beta 4.2, and SHA-256 generation before creating the prerelease.
+The signed APK/AAB release workflow runs backend typecheck/tests/audit, Android unit tests, the distribution preflight, package ID/version checks, signing-certificate continuity against published Beta 4.3, and SHA-256 generation before creating the prerelease.
 
 Use the original beta signing certificate. Never uninstall or clear app storage during an update. Never distribute debug APKs as the beta.
 
@@ -20,3 +20,6 @@ Use the original beta signing certificate. Never uninstall or clear app storage 
 5. Complete the account-link, verified-history, cross-account isolation, replay protection, and device acceptance tests before general distribution.
 
 Do not commit `.env`, `local.properties`, `signing.properties`, keystore files, or release binaries.
+
+
+Beta 4.4 is required for the GPS-derived scoring contract. Older clients do not send locationTimestampMs; their pending journeys cannot earn verified XP under the new backend contract and must be re-recorded after updating. The new client persists GPS-fix time in its local SQLite database and sends it with each telemetry sample. The backend excludes long GPS gaps, rejects impossible jumps and writes the derived distance/duration back to Neon.
