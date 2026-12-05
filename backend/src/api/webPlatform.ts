@@ -242,9 +242,10 @@ router.get('/me', async (req: AuthRequest, res) => {
     const link = await requireLinkedAccount(userId, res);
     if (!link) return;
 
-    const [user, vehicles, tripRows, xpRows, rewardRows, totals] = await Promise.all([
+    const [user, appStatus, vehicles, tripRows, xpRows, rewardRows, totals] = await Promise.all([
       db('users').select('id', 'name', 'city', 'total_xp', 'total_points', 'current_level')
         .where({ id: userId }).first(),
+      db('android_app_status').where({ user_id: userId }).first(),
       db('vehicles').select(
         'id', 'registration_number', 'make_model', 'make', 'model', 'vehicle_type', 'is_primary',
         'verification_status', 'created_at',
@@ -314,6 +315,14 @@ router.get('/me', async (req: AuthRequest, res) => {
       xpLedger: xpRows,
       rewardLedger: rewardRows,
       accountLink: { status: 'ACTIVE', linkedAt: link.linked_at },
+      androidApp: appStatus ? {
+        platform: 'ANDROID',
+        versionName: appStatus.app_version,
+        versionCode: Number(appStatus.version_code),
+        distributionChannel: appStatus.distribution_channel,
+        lastSeenAt: appStatus.last_seen_at,
+      } : null,
+      checkedAt: new Date().toISOString(),
     });
   } catch (error) {
     console.error('[web/me] failed', { name: error instanceof Error ? error.name : typeof error });
