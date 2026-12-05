@@ -134,7 +134,7 @@ required_files = [
     "backend/tests/unit/accountStatus.test.ts",
     "backend/src/services/androidAppStatus.ts",
     "backend/tests/unit/androidAppStatus.test.ts",
-    "backend/migrations/20261206000000_android_app_status.sql",
+    "backend/migrations/20261205000100_android_app_status.sql",
     "docs/ANDROID_ACCOUNT_STATUS.md",
     "backend/src/services/roadContextService.ts",
     "backend/src/services/safetyRulesV2.ts",
