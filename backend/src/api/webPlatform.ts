@@ -293,8 +293,18 @@ router.get('/me', async (req: AuthRequest, res) => {
           .leftJoin('telemetry_assets as ta', 'ta.trip_id', 't.id')
           .select(
             't.id', 't.vehicle_id', 't.started_at', 't.ended_at', 't.distance_m', 't.duration_ms',
-            't.safety_score', 't.xp', 't.reward_points', 't.engine_version',
-            't.mobility_mode', 'tm.avg_speed_kmh', 'tm.max_speed_kmh', 'tm.gps_quality',
+            't.safety_score', 't.engine_version', 't.mobility_mode',
+            db.raw(`COALESCE((
+              SELECT SUM(COALESCE(xl.delta_xp, xl.points))
+              FROM xp_ledger AS xl
+              WHERE xl.user_id = t.user_id AND xl.trip_id = t.id
+            ), 0) AS xp`),
+            db.raw(`COALESCE((
+              SELECT SUM(rl.points)
+              FROM reward_ledger AS rl
+              WHERE rl.user_id = t.user_id AND rl.trip_id = t.id
+            ), 0) AS reward_points`),
+            'tm.avg_speed_kmh', 'tm.max_speed_kmh', 'tm.gps_quality',
             'ta.sample_count',
           )
           .where({ 't.user_id': userId, 't.status': 'VALIDATED' })

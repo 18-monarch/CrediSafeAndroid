@@ -42,18 +42,99 @@ app.use('/v1/road', rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders
 app.get('/health', async (_req, res) => {
   try {
     const result = await db.raw(`
+      WITH required(table_name, column_name) AS (
+        VALUES
+          ('users', 'id'),
+          ('users', 'name'),
+          ('users', 'city'),
+          ('users', 'total_xp'),
+          ('users', 'total_points'),
+          ('users', 'current_level'),
+          ('android_app_status', 'user_id'),
+          ('android_app_status', 'app_version'),
+          ('android_app_status', 'version_code'),
+          ('android_app_status', 'distribution_channel'),
+          ('android_app_status', 'last_seen_at'),
+          ('vehicles', 'id'),
+          ('vehicles', 'user_id'),
+          ('vehicles', 'registration_number'),
+          ('vehicles', 'make_model'),
+          ('vehicles', 'make'),
+          ('vehicles', 'model'),
+          ('vehicles', 'vehicle_type'),
+          ('vehicles', 'is_primary'),
+          ('vehicles', 'verification_status'),
+          ('vehicles', 'created_at'),
+          ('trips', 'id'),
+          ('trips', 'user_id'),
+          ('trips', 'vehicle_id'),
+          ('trips', 'started_at'),
+          ('trips', 'ended_at'),
+          ('trips', 'distance_m'),
+          ('trips', 'duration_ms'),
+          ('trips', 'safety_score'),
+          ('trips', 'engine_version'),
+          ('trips', 'mobility_mode'),
+          ('trips', 'status'),
+          ('trip_metrics', 'trip_id'),
+          ('trip_metrics', 'avg_speed_kmh'),
+          ('trip_metrics', 'max_speed_kmh'),
+          ('trip_metrics', 'gps_quality'),
+          ('telemetry_assets', 'trip_id'),
+          ('telemetry_assets', 'sample_count'),
+          ('xp_ledger', 'user_id'),
+          ('xp_ledger', 'delta_xp'),
+          ('xp_ledger', 'reason_code'),
+          ('xp_ledger', 'ruleset_version'),
+          ('xp_ledger', 'source_type'),
+          ('xp_ledger', 'created_at'),
+          ('reward_ledger', 'user_id'),
+          ('reward_ledger', 'points'),
+          ('reward_ledger', 'activity_type'),
+          ('reward_ledger', 'created_at'),
+          ('web_account_links', 'supabase_user_id'),
+          ('web_account_links', 'android_user_id'),
+          ('web_account_links', 'status'),
+          ('web_account_links', 'linked_at'),
+          ('web_account_links', 'imported_vehicle_count')
+      )
+      , missing AS (
+        SELECT required.table_name, required.column_name
+        FROM required
+        LEFT JOIN information_schema.columns actual
+          ON actual.table_schema = 'public'
+         AND actual.table_name = required.table_name
+         AND actual.column_name = required.column_name
+        WHERE actual.column_name IS NULL
+      )
       SELECT
-        to_regclass('public.users') AS users_table,
-        to_regclass('public.auth_refresh_sessions') AS refresh_sessions_table
+        (SELECT to_regclass('public.users')) AS users_table,
+        (SELECT to_regclass('public.auth_refresh_sessions')) AS refresh_sessions_table,
+        ARRAY(
+          SELECT missing.table_name || '.' || missing.column_name
+          FROM missing
+          ORDER BY missing.table_name, missing.column_name
+        ) AS missing_columns
     `);
     const row = result.rows?.[0];
+    const missingColumns = Array.isArray(row?.missing_columns) ? row.missing_columns : [];
     const authReady = Boolean(row?.users_table && row?.refresh_sessions_table);
+    const webAccountDataReady = missingColumns.length === 0;
+
+    if (!webAccountDataReady) {
+      // Only fixed schema identifiers are reported; no rows or account details.
+      console.error('[health] web account data schema incomplete', {
+        missingCount: missingColumns.length,
+        missingColumns,
+      });
+    }
 
     if (!authReady) {
       return res.status(503).json({
         status: 'degraded',
         database: 'ok',
         authReady: false,
+        webAccountDataReady,
         version: '2.7.0',
       });
     }
@@ -62,13 +143,19 @@ app.get('/health', async (_req, res) => {
       status: 'ok',
       database: 'ok',
       authReady: true,
+      webAccountDataReady,
       version: '2.7.0',
     });
-  } catch {
+  } catch (error) {
+    console.error('[health] database readiness probe failed', {
+      name: error instanceof Error ? error.name : typeof error,
+      code: typeof (error as any)?.code === 'string' ? (error as any).code : undefined,
+    });
     return res.status(503).json({
       status: 'degraded',
       database: 'down',
       authReady: false,
+      webAccountDataReady: false,
       version: '2.7.0',
     });
   }
