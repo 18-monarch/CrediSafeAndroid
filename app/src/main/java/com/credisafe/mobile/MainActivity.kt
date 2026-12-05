@@ -1579,6 +1579,8 @@ private fun ProfileScreen(
         Text("DRIVER PROFILE", color = GreenSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
         Text("Your progress", color = White, fontSize = 30.sp, fontWeight = FontWeight.Black)
 
+        AccountStatusCard(auth = auth, userId = auth.getUserId(), syncRevision = telemetry.syncRevision)
+
         Card(
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = Surface1),
