@@ -538,6 +538,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
                 pendingSamples += SensorSample(
                     tripId = id,
                     timestampMs = System.currentTimeMillis(),
+                    locationTimestampMs = location?.time,
                     latitude = location?.latitude,
                     longitude = location?.longitude,
                     accuracyM = location?.accuracy?.toDouble(),
