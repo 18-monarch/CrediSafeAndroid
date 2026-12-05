@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -Fx 'CREDISAFE_VERSION_CODE=32' gradle.properties
+          grep -Fx 'CREDISAFE_VERSION_CODE=33' gradle.properties
           grep -Fx 'CREDISAFE_VERSION_NAME=2.7.0-beta.4.5' gradle.properties
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "::error::The v$VERSION release already exists. Releases are immutable; increment the version instead."
@@ -111,7 +111,7 @@ jobs:
           chmod +x gradlew
           ./gradlew clean test assembleRelease bundleRelease
 
-      - name: Verify package metadata and signing continuity with Beta 4.3
+      - name: Verify package metadata and signing continuity with Beta 4.4
         shell: bash
         run: |
           set -euo pipefail
@@ -168,7 +168,7 @@ jobs:
           ## What's included
           - Server-derived GPS distance and evidence-covered duration from persisted, timestamped GPS fixes.
           - GPS integrity and temporal-coverage gates before eligibility or XP.
-          - All Beta 4.3 Android trip collection, mobility classification, and server-authoritative XP/reward behaviour.
+          - All Beta 4.4 Android trip collection, mobility classification, and server-authoritative XP/reward behaviour.
           - Server-side website account link API with explicit authenticated account linking.
           - Additive account-link and vehicle reconciliation schema.
           - Read-only website access to server-validated Android trips and verified progression.
@@ -188,7 +188,7 @@ jobs:
           - Website-imported vehicles remain unverified until an official registry integration exists.
 
           ## Installation
-          Update over Beta 4.3. Do not uninstall the previous app or clear its storage.
+          Update over Beta 4.4. Do not uninstall the previous app or clear its storage.
           EOF
           gh release create "v$VERSION" \
             "release-output/$APK" \
