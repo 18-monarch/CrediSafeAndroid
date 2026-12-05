@@ -116,7 +116,7 @@ jobs:
         run: |
           set -euo pipefail
           TOOLS="$ANDROID_HOME/build-tools/36.0.0"
-          mkdir -p release-output reference-beta4-3
+          mkdir -p release-output reference-beta4-5
           cp app/build/outputs/apk/release/app-release.apk "release-output/$APK"
           cp app/build/outputs/bundle/release/app-release.aab "release-output/$AAB"
 
@@ -129,9 +129,9 @@ jobs:
 
           gh release download v2.7.0-beta.4.5 \
             --pattern 'CrediSafe-2.7.0-beta.4.5.apk' \
-            --dir reference-beta4-3
+            --dir reference-beta4-5
 
-          OLD_CERT="$("$TOOLS/apksigner" verify --print-certs reference-beta4-3/CrediSafe-2.7.0-beta.4.5.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+          OLD_CERT="$("$TOOLS/apksigner" verify --print-certs reference-beta4-5/CrediSafe-2.7.0-beta.4.5.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
           NEW_CERT="$("$TOOLS/apksigner" verify --print-certs "release-output/$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
           test -n "$OLD_CERT"
           test -n "$NEW_CERT"
