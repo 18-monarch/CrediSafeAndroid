@@ -8,6 +8,7 @@ import { getRoadContext } from '../services/roadContextService.js';
 import { issueRoadLimitProof } from '../services/roadLimitProof.js';
 import webPlatformRouter from './webPlatform.js';
 import { buildAccountStatusPayload } from '../services/accountStatusService.js';
+import { normalizeAndroidAppStatus } from '../services/androidAppStatus.js';
 
 import { getLiveTrips, updateLiveTrip } from '../sync/liveStore.js';
 
@@ -87,6 +88,47 @@ router.get('/config', authMiddleware, async (_req: AuthRequest, res) => {
   } catch {
     res.status(503).json({
       error: { code: 'remote_config_unavailable', message: 'Configuration is temporarily unavailable.' },
+    });
+  }
+});
+
+// Record the installed Android build when the authenticated app checks its account status.
+router.post('/account/app-status', authMiddleware, async (req: AuthRequest, res) => {
+  const appStatus = normalizeAndroidAppStatus(req.body);
+  if (!appStatus) {
+    return res.status(422).json({
+      error: { code: 'invalid_app_status', message: 'A valid Android app version, version code and distribution channel are required.' },
+    });
+  }
+
+  try {
+    const lastSeenAt = new Date();
+    await db('android_app_status')
+      .insert({
+        user_id: req.userId!,
+        app_version: appStatus.appVersion,
+        version_code: appStatus.versionCode,
+        distribution_channel: appStatus.distributionChannel,
+        last_seen_at: lastSeenAt,
+      })
+      .onConflict('user_id')
+      .merge({
+        app_version: appStatus.appVersion,
+        version_code: appStatus.versionCode,
+        distribution_channel: appStatus.distributionChannel,
+        last_seen_at: lastSeenAt,
+      });
+
+    res.set('Cache-Control', 'private, no-store');
+    return res.json({
+      recorded: true,
+      platform: 'ANDROID',
+      ...appStatus,
+      lastSeenAt: lastSeenAt.toISOString(),
+    });
+  } catch {
+    return res.status(503).json({
+      error: { code: 'app_status_unavailable', message: 'Android app status could not be synchronized right now.' },
     });
   }
 });
