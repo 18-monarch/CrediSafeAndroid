@@ -9,10 +9,7 @@ services:
     buildCommand: npm ci --include=dev
     startCommand: npm start
     autoDeployTrigger: commit
-    numInstances: 1
     healthCheckPath: /health
-    previews:
-      generation: off
 
 # Existing environment variables are intentionally not declared here.
 # Render preserves service-level variables omitted from the Blueprint.
