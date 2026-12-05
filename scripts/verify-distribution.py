@@ -265,7 +265,7 @@ app_status_service = require_text(
     ["normalizeAndroidAppStatus", "website-beta", "versionCode"],
 )
 app_status_migration = require_text(
-    "backend/migrations/20261206000000_android_app_status.sql",
+    "backend/migrations/20261205000100_android_app_status.sql",
     ["CREATE TABLE IF NOT EXISTS public.android_app_status", "version_code", "last_seen_at"],
 )
 app_status_client = require_text(
