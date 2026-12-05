@@ -7,6 +7,7 @@ import db from '../db/knex.js';
 import { getRoadContext } from '../services/roadContextService.js';
 import { issueRoadLimitProof } from '../services/roadLimitProof.js';
 import webPlatformRouter from './webPlatform.js';
+import { buildAccountStatusPayload } from '../services/accountStatusService.js';
 
 import { getLiveTrips, updateLiveTrip } from '../sync/liveStore.js';
 
@@ -86,6 +87,35 @@ router.get('/config', authMiddleware, async (_req: AuthRequest, res) => {
   } catch {
     res.status(503).json({
       error: { code: 'remote_config_unavailable', message: 'Configuration is temporarily unavailable.' },
+    });
+  }
+});
+
+// Read-only identity and explicit website-link status for the authenticated Android account.
+// The user ID is always taken from the verified bearer token, never from query/body input.
+router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.userId!;
+    const account = await db('users')
+      .select('id', 'name', 'email', 'account_type', 'account_status', 'created_at')
+      .where({ id: userId })
+      .first();
+    if (!account) {
+      return res.status(404).json({
+        error: { code: 'account_not_found', message: 'The signed-in CrediSafe account could not be found.' },
+      });
+    }
+
+    const link = await db('web_account_links')
+      .select('linked_at', 'imported_vehicle_count')
+      .where({ android_user_id: userId, status: 'ACTIVE' })
+      .first();
+
+    res.set('Cache-Control', 'private, no-store');
+    return res.json(buildAccountStatusPayload(account, link ?? null));
+  } catch {
+    return res.status(503).json({
+      error: { code: 'account_status_unavailable', message: 'Account status is temporarily unavailable.' },
     });
   }
 });
