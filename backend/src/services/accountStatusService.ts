@@ -20,7 +20,7 @@ function toIso(value: Date | string | null | undefined): string | null {
 
 /**
  * Build the minimum account-status DTO needed by Android.
- * Never return the Supabase subject: the Android client only needs a boolean link state.
+ * The Supabase subject (supabase_user_id) is deliberately omitted: Android only needs a boolean link state.
  */
 export function buildAccountStatusPayload(
   account: AccountStatusUser,
