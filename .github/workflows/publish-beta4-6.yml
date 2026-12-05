@@ -111,7 +111,7 @@ jobs:
           chmod +x gradlew
           ./gradlew clean test assembleRelease bundleRelease
 
-      - name: Verify package metadata and signing continuity with Beta 4.4
+      - name: Verify package metadata and signing continuity with Beta 4.5
         shell: bash
         run: |
           set -euo pipefail
@@ -189,7 +189,7 @@ jobs:
           - Website-imported vehicles remain unverified until an official registry integration exists.
 
           ## Installation
-          Update over Beta 4.4. Do not uninstall the previous app or clear its storage.
+          Update over Beta 4.5. Do not uninstall the previous app or clear its storage.
           EOF
           gh release create "v$VERSION" \
             "release-output/$APK" \
