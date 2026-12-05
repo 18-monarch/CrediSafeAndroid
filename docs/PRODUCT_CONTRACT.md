@@ -1,88 +1,65 @@
-# CrediSafe Shared Product Contract v1
+# CrediSafe Shared Product Contract v2
 
-This contract defines the boundary between the native Android telematics product and the web companion. Both clients use the same concepts and XP rules, but they do not currently share an identity provider or authoritative trip database.
+This contract describes the current Android, API/Neon, website, and Admin Control Center boundaries.
 
-## Source of truth
+## System of record
 
-**Android + CrediSafe API + Neon is authoritative for real driving.**
+- Android + CrediSafe API + Neon are authoritative for validated driving journeys, confirmed safety decisions, XP, levels, streaks, and reward points.
+- The website uses Supabase Auth for its transitional sign-in. A user must explicitly authenticate and consent to link one website identity to one Android identity. Email matching never merges accounts.
+- After linking, the website reads validated trips and canonical progression through the Android API. A linked API failure fails closed; it never falls back to stale Supabase trip or XP data.
+- Admin identity is separate from driver identity. MFA/AAL2 authenticates the administrator; Neon-backed role membership and audit records authorize and record actions.
 
-The Android application records GPS, accelerometer, gyroscope, orientation and mobility evidence. It persists the journey locally, then uploads the trip, events and telemetry. The backend independently verifies the evidence and makes the final eligibility, safety and reward decision.
+## Android evidence and server-derived metrics
 
-**The website is a companion and demonstration surface.**
+Android records GPS, accelerometer, gyroscope, orientation and mobility evidence locally, then uploads trip metadata, events and compressed telemetry.
 
-The website can display public product information, manage a separate Supabase web profile, run deterministic scenarios, capture foreground-only browser GPS route previews and collect reviewable video observations. Browser GPS cannot reproduce Android sensor evidence or the server's full safety validation.
+Each telemetry sample contains:
+- timestampMs: sensor sampling time.
+- locationTimestampMs: the epoch timestamp of the fused GPS fix associated with the sample.
+- latitude, longitude, GPS accuracy and reported GPS speed where available.
+- accelerometer, gyroscope, linear acceleration and orientation values.
 
-## Shared XP and levels
+The backend requires the GPS-fix timestamp for each GPS-bearing sample. GPS_METRICS_RULESET_V1 independently reconstructs distance from sequential GPS fixes and derives evidence-covered duration from GPS-fix timestamps. It excludes GPS noise below its accuracy-based movement floor, ignores intervals across long gaps, and flags impossible jumps, inconsistent timestamps, incomplete sample coverage and mismatches with the recorded trip window.
 
-Both codebases use `XP_RULESET_V1` preview constants:
+Caller-supplied distance and duration are not used for eligibility or XP. The server writes its derived metrics back to the canonical trip and returns them to Android; the app replaces its provisional local values with the server result.
 
-- Completion base: 8 XP.
-- Maximum safety bonus: 22 XP, beginning at safety score 50.
-- Exposure multiplier: 0.75×–1.25×, benchmark 20 minutes.
-- Quality multiplier: 0.70×–1.00×.
-- Preview result: 5–38 XP for an eligible example.
-- Basic thresholds: 500 metres, 120 seconds, 35% GPS quality and 35% telemetry quality.
+A checksum proves that uploaded bytes match the supplied digest. It does not prove that the phone physically recorded genuine sensor/GPS evidence. GPS spoofing, rooted/compromised devices, emulator abuse and replay remain separate integrity threats. The current score is a controlled pilot output, not a legally or insurance-certified driving assessment.
 
-Levels are numeric and shared:
+## Safety and XP authority
 
-`XP required for Level L = round(100 × (L - 1)^1.5)`
+- Only a server-validated Android journey can issue confirmed XP or reward points.
+- Backend SAFETY_RULESET_V2_PILOT corroborates safety events against persisted telemetry and signed per-event road-limit proofs.
+- XP_RULESET_V1 calculates confirmed XP only after the server has reconstructed eligible distance/duration and evaluated persisted GPS/motion evidence.
+- The backend enforces account-scoped ledgers and idempotent trip completion. Repeated completion cannot issue duplicate XP or reward ledger entries.
+- Website browser GPS is a foreground route preview only. It cannot create validated trips, safety scores, XP or redeemable rewards.
+- Unknown or untrusted road speed limits never create overspeed penalties.
 
-The Android backend remains the only issuer of confirmed XP and reward points. It applies additional telemetry requirements and anti-gaming checks, including reconstructed GPS quality >=45%, telemetry quality >=60%, motion/orientation coverage >=60%, chronological persisted evidence and event corroboration.
+## Product availability boundaries
 
-## Authority rules
+Implemented in code: Android evidence capture, backend trip finalization, XP/reward ledgers, explicit account linking, read-only website verified progress and the Admin Control Plane.
 
-| Journey source | Can store history? | Confirmed safety score? | Account XP? | Reward points? |
-|---|---|---|---|---|
-| Android journey, pending server validation | Yes | Provisional only | No | No |
-| Android journey, server VALIDATED | Yes | Server-authoritative | Yes | Yes, floor(XP / 2) |
-| Android journey, server REJECTED | Yes | Server decision | No | No |
-| Android recording interrupted | Yes, marked INTERRUPTED | No | No | No |
-| Website simulation | Yes, marked preview/demo | Synthetic illustration only | No | No |
-| Browser GPS preview | Yes, route metrics only | No verified score | No | No |
-
-A preview is never allowed to update lifetime XP, reward balance, streak, level, leaderboard rank or voucher claims.
-
-## Android trip lifecycle
-
-```text
-RECORDING (local)
-  → COMPLETED + PENDING
-  → SYNCING / telemetry upload
-  → server evidence validation
-  → VALIDATED or REJECTED
-  → persist authoritative decision + SYNCED state
-```
-
-If the Android service is destroyed before normal completion, the local row becomes `INTERRUPTED`, receives no XP or points, and is never sent as an eligible journey.
-
-Retries must be idempotent. A partial upload batch remains retryable. A trip must not be labelled locally synchronized until its authoritative server decision has been saved.
-
-## Identity and data boundaries
-
-- Android uses its custom API authentication and Neon user IDs.
-- Website uses Supabase Auth and Supabase profile IDs.
-- These IDs are not interchangeable.
-- Numeric XP formulas can be the same while user histories remain separate.
-- Do not merge accounts based on email text alone.
-- A unified account requires explicit account linking, verified ownership, a shared user mapping and a single server-authoritative XP/reward ledger.
-
-Until that integration is implemented, the website must not claim to show Android lifetime XP, reward points, streaks or leaderboard positions. Web voucher redemption remains disabled.
+Not yet integrated: public leaderboard, FASTag, real fuel cashback, external partner redemption, official vehicle registry verification, insurance integration or government certification. Marketing must not imply those services are connected.
 
 ## Reliability and privacy
 
-- Every local Android trip, event, sample, statistic and export must be scoped to the signed-in user.
-- Precise GPS and raw sensor data must only be shared according to the trip-consent and retention policy.
-- Unknown road limits must remain unknown; they must not create penalties.
-- Video observations remain review evidence until calibrated and independently validated.
-- Scores are pilot estimates, not certified insurance, legal or crash-risk assessments.
+- Every trip, event, sample, export, profile and vehicle must be scoped to the authenticated owner.
+- Precise GPS and raw motion evidence must follow the trip consent and retention policy.
+- No passwords, access tokens, refresh tokens or bridge secrets may be returned to browser JavaScript or written to logs.
+- Interrupted or incomplete journeys do not earn XP.
+- Backups, restore, health checks, alerting and end-to-end production acceptance are release gates, not documentation-only claims.
 
 ## Release gates
 
-A release is not considered production-ready until:
-1. Android unit, backend unit and type checks pass.
-2. Android debug build succeeds.
-3. User isolation and process-death recovery tests pass.
-4. XP/reward ledger idempotency and reconciliation tests pass.
-5. Web SQL migrations are applied to a reviewed Supabase project.
-6. Android is tested on physical phones across supported vendors.
-7. GPS, sensor and mobility decisions are validated against independently labelled real-world journeys.
+A release is not production-accepted until:
+1. Backend typecheck, unit tests and security audit pass.
+2. Android unit tests and debug build pass.
+3. The app records and syncs GPS-fix timestamps on supported physical phones.
+4. The server independently derives route distance and evidence-covered duration.
+5. Invalid, incomplete, replayed and suspicious evidence fails closed.
+6. A genuine Android journey creates exactly one validated Neon trip and one XP/reward ledger entry.
+7. The website displays the same canonical trip and progression after explicit account linking.
+8. Repeated sync/completion does not duplicate awards.
+9. A real Owner MFA/AAL2 session performs a permitted Admin action and produces an audit entry.
+10. Supabase migration history is safely reconciled; security changes are applied and verified against production.
+11. Backups/restore, service health, failure recovery and monitoring are tested.
+12. GPS and scoring decisions are calibrated against independently labelled journeys before broader rollout.
