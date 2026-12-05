@@ -33,6 +33,17 @@ Android GNSS + IMU + Activity Recognition
 
 Map tiles never decide safety or XP. A tile outage cannot invalidate a trip. Road matching is a separate backend signal and safely degrades to unknown.
 
+## Data authority contract
+
+CrediSafe follows one rule: **the phone collects the evidence, the backend owns the truth, and the website presents the truth.**
+
+1. **Android collects and preserves evidence.** The app records GPS fixes (including the original location-fix timestamps), phone-motion samples and driving events in local SQLite. On-device scoring is an immediate preview only. Completed eligible journeys remain pending until the cloud confirms them. WorkManager uploads pending trips when a network is available; failed records remain on the device for a later retry.
+2. **The backend is authoritative.** Authenticated API requests upload trip metadata, events and compressed telemetry. The server verifies the telemetry payload and derives reward-bearing distance and duration from persisted GPS fixes. It applies evidence and anti-gaming checks, then writes the final trip status and XP/reward ledgers transactionally. Client-supplied XP, reward points, safety score, distance and duration are never accepted as the final award decision.
+3. **The website is a read-only presentation of verified results.** A linked website account reads the Android API endpoint `/v1/web/me`. That endpoint returns only server-validated trips and account totals from the backend ledgers. The website does not create driving awards from browser GPS. When a valid linked session is present, backend errors are surfaced instead of falling back to browser-generated progress.
+4. **Local and cloud states stay distinct.** A locally recorded or pending trip is a preview, not a verified journey. The Android app updates its local cache only after it receives the server's authoritative completion response. The website shows a trip only after the backend records it as `VALIDATED`.
+
+The API accepts up to 2.5 MB of compressed telemetry per trip. Because the Android client sends that binary payload as base64 inside JSON, the Express JSON parser is configured at 4 MB so the transport layer can accept the entire documented payload plus metadata.
+
 ## Android identity
 
 ```text
