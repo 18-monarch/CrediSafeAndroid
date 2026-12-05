@@ -212,12 +212,39 @@ data class RemoteConfigResponse(
 )
 
 
+@Serializable
+data class AccountMeResponse(
+    val account: AccountIdentityResponse,
+    val website: WebsiteConnectionResponse,
+    val checkedAt: String,
+)
+
+@Serializable
+data class AccountIdentityResponse(
+    val id: String,
+    val name: String? = null,
+    val email: String? = null,
+    val accountType: String,
+    val status: String,
+    val createdAt: String? = null,
+)
+
+@Serializable
+data class WebsiteConnectionResponse(
+    val linked: Boolean,
+    val linkedAt: String? = null,
+    val importedVehicleCount: Int = 0,
+)
+
 interface CloudApi {
     @GET("../health")
     suspend fun checkHealth(): Response<HealthResponse>
 
     @GET("config")
     suspend fun getRemoteConfig(@Header("Authorization") authorization: String): Response<RemoteConfigResponse>
+
+    @GET("account/me")
+    suspend fun getAccountMe(@Header("Authorization") authorization: String): Response<AccountMeResponse>
 
     @POST("auth/session")
     suspend fun createSession(@Body request: AuthRequest): Response<AuthResponse>
