@@ -236,6 +236,23 @@ data class WebsiteConnectionResponse(
     val importedVehicleCount: Int = 0,
 )
 
+@Serializable
+data class AppClientStatusRequest(
+    val appVersion: String,
+    val versionCode: Int,
+    val distributionChannel: String,
+)
+
+@Serializable
+data class AppClientStatusResponse(
+    val recorded: Boolean,
+    val platform: String,
+    val appVersion: String,
+    val versionCode: Int,
+    val distributionChannel: String,
+    val lastSeenAt: String,
+)
+
 interface CloudApi {
     @GET("../health")
     suspend fun checkHealth(): Response<HealthResponse>
@@ -245,6 +262,12 @@ interface CloudApi {
 
     @GET("account/me")
     suspend fun getAccountMe(@Header("Authorization") authorization: String): Response<AccountMeResponse>
+
+    @POST("account/app-status")
+    suspend fun updateAppClientStatus(
+        @Header("Authorization") authorization: String,
+        @Body request: AppClientStatusRequest,
+    ): Response<AppClientStatusResponse>
 
     @POST("auth/session")
     suspend fun createSession(@Body request: AuthRequest): Response<AuthResponse>
