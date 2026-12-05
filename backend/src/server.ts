@@ -73,8 +73,6 @@ app.get('/health', async (_req, res) => {
           ('trips', 'distance_m'),
           ('trips', 'duration_ms'),
           ('trips', 'safety_score'),
-          ('trips', 'xp'),
-          ('trips', 'reward_points'),
           ('trips', 'engine_version'),
           ('trips', 'mobility_mode'),
           ('trips', 'status'),
