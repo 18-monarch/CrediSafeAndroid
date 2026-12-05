@@ -172,13 +172,14 @@ jobs:
           - Server-side website account link API with explicit authenticated account linking.
           - Additive account-link and vehicle reconciliation schema.
           - Read-only website access to server-validated Android trips and verified progression.
-          - Android Profile account card showing authenticated identity, canonical account ID, live backend session verification, explicit website-link state, link metadata and pending local uploads.
+          - Android Profile account card showing authenticated identity, canonical account ID, live backend session verification, explicit website-link state, link metadata, installed app version and pending local uploads.
+          - Authenticated Android app check-ins report the actual version name, version code, distribution channel and server timestamp; the website displays the last reported build and check-in time.
           - Account status is read-only; website linking continues through the existing secure `/app/link` flow. No website password, token or Supabase subject is stored in Android.
           - Network failures show an unknown/unverified state instead of falsely reporting the website as unlinked.
           - Website profile and vehicle changes are proxied to the canonical Android API after linking.
 
           ## Important migration requirements
-          - The Neon migration `20261205000000_web_platform_bridge.sql` must be applied before enabling the website link flow.
+          - The Neon migrations `20261205000000_web_platform_bridge.sql` and `20261205000100_android_app_status.sql` must be applied before enabling the website bridge and Android version reporting.
           - Render and Vercel must have the same random 32+ character `CREDISAFE_WEB_LINK_SECRET`.
           - Vercel must set `CREDISAFE_API_URL` to the deployed Android API origin.
           - Existing website and Android accounts are not automatically merged by email.
