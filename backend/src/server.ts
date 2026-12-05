@@ -100,7 +100,7 @@ app.get('/health', async (_req, res) => {
           ('web_account_links', 'linked_at'),
           ('web_account_links', 'imported_vehicle_count')
       )
-      ), missing AS (
+      , missing AS (
         SELECT required.table_name, required.column_name
         FROM required
         LEFT JOIN information_schema.columns actual
