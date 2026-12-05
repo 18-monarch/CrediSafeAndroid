@@ -191,6 +191,10 @@ class TripSyncManager(context: Context) {
                     ?: throw IllegalStateException("Server completed the trip without an authoritative XP decision.")
                 val authoritativePoints = body.authoritativePoints
                     ?: throw IllegalStateException("Server completed the trip without an authoritative reward decision.")
+                val authoritativeDistanceM = body.authoritativeDistanceM
+                    ?: throw IllegalStateException("Server completed the trip without server-derived distance.")
+                val authoritativeDurationMs = body.authoritativeDurationMs
+                    ?: throw IllegalStateException("Server completed the trip without server-derived duration.")
                 val eligible = body.eligible
                     ?: throw IllegalStateException("Server completed the trip without an eligibility decision.")
                 val finalStatus = if (eligible) "VALIDATED" else "REJECTED"
@@ -207,6 +211,8 @@ class TripSyncManager(context: Context) {
                     finalStatus,
                     body.eligibilityReason ?: trip.eligibilityReason,
                     breakdownJson,
+                    distanceM = authoritativeDistanceM,
+                    durationMs = authoritativeDurationMs,
                 )
                 syncedCount++
             } catch (e: Exception) {
