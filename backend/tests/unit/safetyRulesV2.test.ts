@@ -188,7 +188,6 @@ describe('Server-derived GPS distance and duration', () => {
   });
 
   it('marks long GPS gaps as insufficient temporal coverage instead of awarding idle duration', () => {
-    const samples = routeSamples();
     const samples = routeSamples({ gapAt: 59 });
     const result = deriveAuthoritativeTripMetricsV1(tripWindow, samples);
     assert.ok(result.integrityFlags.includes('GPS_COVERAGE_GAP'));
