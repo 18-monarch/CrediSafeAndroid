@@ -171,6 +171,7 @@ internal fun AccountStatusCard(
                         )
                     }
 
+                    AccountInfoLine("Installed app", BuildConfig.VERSION_NAME)
                     AccountInfoLine("Account type", identity.accountType.lowercase().replaceFirstChar { it.uppercase() })
                     AccountInfoLine("Account status", identity.status.lowercase().replaceFirstChar { it.uppercase() })
                     AccountInfoLine("Created on", formatAccountTime(identity.createdAt))
