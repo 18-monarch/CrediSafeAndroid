@@ -178,7 +178,21 @@ service = require_text(
         "RoadContextRepository",
         "ROAD_CONTEXT_MIN_REFRESH_MS",
         "TripValidityEngine.assess",
+        "locationTimestampMs = location?.time",
     ],
+)
+
+telemetry_model = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/Models.kt",
+    ["locationTimestampMs: Long? = null"],
+)
+telemetry_sync = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
+    ["authoritativeDistanceM", "authoritativeDurationMs"],
+)
+gps_metrics = require_text(
+    "backend/src/services/safetyRulesV2.ts",
+    ["GPS_METRICS_RULESET_V1", "deriveAuthoritativeTripMetricsV1", "locationTimestampMs"],
 )
 
 backend_env = require_text(
