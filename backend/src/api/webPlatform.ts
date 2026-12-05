@@ -58,6 +58,37 @@ function fail(res: Response, status: number, code: string, message: string) {
   return res.status(status).json({ error: { code, message } });
 }
 
+function safeDbErrorMetadata(error: unknown): Record<string, string> {
+  const source = typeof error === 'object' && error !== null
+    ? error as Record<string, unknown>
+    : {};
+  const result: Record<string, string> = {};
+  for (const key of [
+    'name', 'code', 'severity', 'schema', 'table', 'column',
+    'constraint', 'routine', 'position',
+  ]) {
+    const value = source[key];
+    if (typeof value === 'string' || typeof value === 'number') {
+      result[key] = String(value).slice(0, 120);
+    }
+  }
+  return result;
+}
+
+async function readDbStep<T>(step: string, operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    // Query-stage and driver metadata only. Never emit SQL values, account data,
+    // request bodies, credentials, tokens, or raw driver messages.
+    console.error('[web/me] database query failed', {
+      step,
+      ...safeDbErrorMetadata(error),
+    });
+    throw error;
+  }
+}
+
 function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null;
   const result = value.trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max);
@@ -239,36 +270,50 @@ router.post('/link', async (req: AuthRequest, res) => {
 router.get('/me', async (req: AuthRequest, res) => {
   const userId = req.userId!;
   try {
-    const link = await requireLinkedAccount(userId, res);
+    const link = await readDbStep('account_link', () => requireLinkedAccount(userId, res));
     if (!link) return;
 
     const [user, appStatus, vehicles, tripRows, xpRows, rewardRows, totals] = await Promise.all([
-      db('users').select('id', 'name', 'city', 'total_xp', 'total_points', 'current_level')
-        .where({ id: userId }).first(),
-      db('android_app_status').where({ user_id: userId }).first(),
-      db('vehicles').select(
-        'id', 'registration_number', 'make_model', 'make', 'model', 'vehicle_type', 'is_primary',
-        'verification_status', 'created_at',
-      ).where({ user_id: userId }).orderBy('is_primary', 'desc').orderBy('created_at', 'desc'),
-      db('trips as t')
-        .leftJoin('trip_metrics as tm', 'tm.trip_id', 't.id')
-        .leftJoin('telemetry_assets as ta', 'ta.trip_id', 't.id')
-        .select(
-          't.id', 't.vehicle_id', 't.started_at', 't.ended_at', 't.distance_m', 't.duration_ms',
-          't.safety_score', 't.xp', 't.reward_points', 't.engine_version',
-          't.mobility_mode', 'tm.avg_speed_kmh', 'tm.max_speed_kmh', 'tm.gps_quality',
-          'ta.sample_count',
-        )
-        .where({ 't.user_id': userId, 't.status': 'VALIDATED' })
-        .orderBy('t.ended_at', 'desc')
-        .limit(100),
-      db('xp_ledger').select('delta_xp', 'reason_code', 'ruleset_version', 'created_at')
-        .where({ user_id: userId, source_type: 'TRIP' })
-        .whereNotNull('delta_xp').orderBy('created_at', 'desc').limit(30),
-      db('reward_ledger').select('points', 'activity_type', 'created_at')
-        .where({ user_id: userId }).orderBy('created_at', 'desc').limit(30),
-      db('trips').where({ user_id: userId, status: 'VALIDATED' })
-        .sum({ distance_m: 'distance_m' }).count({ verified_trip_count: '*' }).first(),
+      readDbStep('account_profile', () =>
+        db('users').select('id', 'name', 'city', 'total_xp', 'total_points', 'current_level')
+          .where({ id: userId }).first(),
+      ),
+      readDbStep('android_app_status', () =>
+        db('android_app_status').where({ user_id: userId }).first(),
+      ),
+      readDbStep('vehicles', () =>
+        db('vehicles').select(
+          'id', 'registration_number', 'make_model', 'make', 'model', 'vehicle_type', 'is_primary',
+          'verification_status', 'created_at',
+        ).where({ user_id: userId }).orderBy('is_primary', 'desc').orderBy('created_at', 'desc'),
+      ),
+      readDbStep('validated_trips', () =>
+        db('trips as t')
+          .leftJoin('trip_metrics as tm', 'tm.trip_id', 't.id')
+          .leftJoin('telemetry_assets as ta', 'ta.trip_id', 't.id')
+          .select(
+            't.id', 't.vehicle_id', 't.started_at', 't.ended_at', 't.distance_m', 't.duration_ms',
+            't.safety_score', 't.xp', 't.reward_points', 't.engine_version',
+            't.mobility_mode', 'tm.avg_speed_kmh', 'tm.max_speed_kmh', 'tm.gps_quality',
+            'ta.sample_count',
+          )
+          .where({ 't.user_id': userId, 't.status': 'VALIDATED' })
+          .orderBy('t.ended_at', 'desc')
+          .limit(100),
+      ),
+      readDbStep('xp_ledger', () =>
+        db('xp_ledger').select('delta_xp', 'reason_code', 'ruleset_version', 'created_at')
+          .where({ user_id: userId, source_type: 'TRIP' })
+          .whereNotNull('delta_xp').orderBy('created_at', 'desc').limit(30),
+      ),
+      readDbStep('reward_ledger', () =>
+        db('reward_ledger').select('points', 'activity_type', 'created_at')
+          .where({ user_id: userId }).orderBy('created_at', 'desc').limit(30),
+      ),
+      readDbStep('verified_trip_totals', () =>
+        db('trips').where({ user_id: userId, status: 'VALIDATED' })
+          .sum({ distance_m: 'distance_m' }).count({ verified_trip_count: '*' }).first(),
+      ),
     ]);
 
     if (!user) return fail(res, 404, 'account_not_found', 'Linked Android account was not found.');
@@ -325,7 +370,7 @@ router.get('/me', async (req: AuthRequest, res) => {
       checkedAt: new Date().toISOString(),
     });
   } catch (error) {
-    console.error('[web/me] failed', { name: error instanceof Error ? error.name : typeof error });
+    console.error('[web/me] failed', safeDbErrorMetadata(error));
     return fail(res, 503, 'account_data_unavailable', 'Verified account data is temporarily unavailable.');
   }
 });
