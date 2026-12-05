@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=32",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.4",
+        "CREDISAFE_VERSION_CODE=33",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.5",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -129,6 +129,10 @@ required_files = [
     "app/src/main/java/com/credisafe/mobile/service/MobilityActivityManager.kt",
     "app/src/main/java/com/credisafe/mobile/service/MobilityActivityReceiver.kt",
     "app/src/main/java/com/credisafe/mobile/data/RoadContextRepository.kt",
+    "app/src/main/java/com/credisafe/mobile/AccountStatusCard.kt",
+    "backend/src/services/accountStatusService.ts",
+    "backend/tests/unit/accountStatus.test.ts",
+    "docs/ANDROID_ACCOUNT_STATUS.md",
     "backend/src/services/roadContextService.ts",
     "backend/src/services/safetyRulesV2.ts",
     "app/src/main/java/com/credisafe/mobile/domain/MotionEventDetectorV2.kt",
@@ -249,6 +253,40 @@ web_bridge_migration = require_text(
     ["CREATE TABLE IF NOT EXISTS public.web_account_links", "CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_user_external_unique", "UNVERIFIED"],
 )
 
+account_status_api = require_text(
+    "backend/src/api/v1.ts",
+    ["router.get('/account/me'", "buildAccountStatusPayload", "Cache-Control"],
+)
+account_status_service = require_text(
+    "backend/src/services/accountStatusService.ts",
+    ["buildAccountStatusPayload", "importedVehicleCount", "supabase_user_id"],
+)
+account_status_tests = require_text(
+    "backend/tests/unit/accountStatus.test.ts",
+    ["active website link", "synthetic guest emails"],
+)
+account_status_android = require_text(
+    "app/src/main/java/com/credisafe/mobile/AccountStatusCard.kt",
+    ["ACCOUNT & WEBSITE CONNECTION", "SESSION VERIFIED", "WEBSITE CONNECTED", "pendingUploads", "CREDISAFE_WEBSITE_LINK_URL"],
+)
+account_status_api_client = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
+    ['@GET("account/me")', "AccountMeResponse", "WebsiteConnectionResponse"],
+)
+account_status_auth = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/AuthRepository.kt",
+    ["getAccountSummary", "getValidAccessToken(forceRefresh = true)"],
+)
+account_status_docs = require_text(
+    "docs/ANDROID_ACCOUNT_STATUS.md",
+    ["Unable to verify", "GET /v1/account/me", "Supabase subject IDs"],
+)
+
+beta45_workflow = require_text(
+    ".github/workflows/publish-beta4-5.yml",
+    ["VERSION: '2.7.0-beta.4.5'", "CODE: '33'", "Same signing certificate as published Beta 4.4: VERIFIED", "gh release create"],
+)
+
 web_bridge_workflow = require_text(
     ".github/workflows/publish-beta4-4.yml",
     ["VERSION: '2.7.0-beta.4.4'", "CODE: '32'", "BETA_KEYSTORE_BASE64", "Same signing certificate as published Beta 4.3: VERIFIED", "gh release create"],
@@ -305,6 +343,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.4 unified account bridge verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.5 account identity verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
