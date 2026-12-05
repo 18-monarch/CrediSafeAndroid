@@ -100,19 +100,23 @@ app.get('/health', async (_req, res) => {
           ('web_account_links', 'linked_at'),
           ('web_account_links', 'imported_vehicle_count')
       )
+      ), missing AS (
+        SELECT required.table_name, required.column_name
+        FROM required
+        LEFT JOIN information_schema.columns actual
+          ON actual.table_schema = 'public'
+         AND actual.table_name = required.table_name
+         AND actual.column_name = required.column_name
+        WHERE actual.column_name IS NULL
+      )
       SELECT
-        to_regclass('public.users') AS users_table,
-        to_regclass('public.auth_refresh_sessions') AS refresh_sessions_table,
-        COALESCE(
-        json_agg(required.table_name || '.' || required.column_name),
-        '[]'::json
-      ) AS missing_columns
-      FROM required
-      LEFT JOIN information_schema.columns actual
-        ON actual.table_schema = 'public'
-       AND actual.table_name = required.table_name
-       AND actual.column_name = required.column_name
-      WHERE actual.column_name IS NULL
+        (SELECT to_regclass('public.users')) AS users_table,
+        (SELECT to_regclass('public.auth_refresh_sessions')) AS refresh_sessions_table,
+        ARRAY(
+          SELECT missing.table_name || '.' || missing.column_name
+          FROM missing
+          ORDER BY missing.table_name, missing.column_name
+        ) AS missing_columns
     `);
     const row = result.rows?.[0];
     const missingColumns = Array.isArray(row?.missing_columns) ? row.missing_columns : [];
