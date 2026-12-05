@@ -148,7 +148,7 @@ internal fun AccountStatusCard(
                     val identity = account!!.account
                     val website = account!!.website
                     Text(
-                        identity.name?.takeIf { it.isNotBlank() } ?: if (identity.accountType == "GUEST") "Guest driver" else "CrediSafe driver",
+                        if (identity.accountType == "GUEST") "Guest driver" else identity.name?.takeIf { it.isNotBlank() } ?: "CrediSafe driver",
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
@@ -173,6 +173,7 @@ internal fun AccountStatusCard(
 
                     AccountInfoLine("Account type", identity.accountType.lowercase().replaceFirstChar { it.uppercase() })
                     AccountInfoLine("Account status", identity.status.lowercase().replaceFirstChar { it.uppercase() })
+                    AccountInfoLine("Created on", formatAccountTime(identity.createdAt))
                     AccountInfoLine("Account ID", identity.id, trailing = {
                         IconButton(onClick = { clipboard.setText(AnnotatedString(identity.id)) }, modifier = Modifier.size(30.dp)) {
                             Icon(Icons.Default.ContentCopy, contentDescription = "Copy account ID", modifier = Modifier.size(16.dp))
@@ -233,6 +234,14 @@ internal fun AccountStatusCard(
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                     )
+                    userId?.let { savedId ->
+                        AccountInfoLine("Last saved account ID", savedId, trailing = {
+                            IconButton(onClick = { clipboard.setText(AnnotatedString(savedId)) }, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy saved account ID", modifier = Modifier.size(16.dp))
+                            }
+                        })
+                    }
+                    AccountInfoLine("Pending trip uploads", pendingUploads.toString())
                     OutlinedButton(
                         onClick = { refreshRevision++ },
                         modifier = Modifier.fillMaxWidth(),
