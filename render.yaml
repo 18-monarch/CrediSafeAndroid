@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: CrediSafeAndroid
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    rootDir: backend
+    buildCommand: npm ci --include=dev
+    startCommand: npm start
+    autoDeployTrigger: commit
+    numInstances: 1
+    healthCheckPath: /health
+    previews:
+      generation: off
+
+# Existing environment variables are intentionally not declared here.
+# Render preserves service-level variables omitted from the Blueprint.
+# Neon remains externally managed; this Blueprint does not create or modify a database.
