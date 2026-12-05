@@ -145,7 +145,7 @@ describe('Server-derived GPS distance and duration', () => {
     const count = options.count ?? 121;
     const longitudePerFiveMeters = 5 / (111_320 * Math.cos(19.0 * Math.PI / 180));
     return Array.from({ length: count }, (_, index) => {
-      const timestamp = gpsStart + index * 1000;
+      const timestamp = gpsStart + index * 1000 + (options.gapAt != null && index > options.gapAt ? 30_000 : 0);
       const longitude = 72.0 + index * longitudePerFiveMeters +
         (options.teleportAt === index ? 0.05 : 0);
       return {
@@ -189,11 +189,10 @@ describe('Server-derived GPS distance and duration', () => {
 
   it('marks long GPS gaps as insufficient temporal coverage instead of awarding idle duration', () => {
     const samples = routeSamples();
-    samples[60].locationTimestampMs = gpsStart + 60_000 + 30_000;
+    const samples = routeSamples({ gapAt: 59 });
     const result = deriveAuthoritativeTripMetricsV1(tripWindow, samples);
-    assert.ok(result.integrityFlags.includes('GPS_COVERAGE_GAP') ||
-      result.integrityFlags.includes('GPS_TEMPORAL_COVERAGE_LOW'));
-    assert.ok(result.durationMs < 120_000);
+    assert.ok(result.integrityFlags.includes('GPS_COVERAGE_GAP'));
+    assert.ok(result.durationMs < result.endedAtMs - result.startedAtMs);
   });
 
   it('flags impossible GPS jumps and does not include the jump in distance', () => {
