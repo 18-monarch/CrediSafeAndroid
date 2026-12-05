@@ -1,15 +1,15 @@
-# Distribution v2.7 — Beta 4.4
+# Distribution v2.7 — Beta 4.5
 
 - Package: `com.credisafe.mobile`
-- Version: `2.7.0-beta.4.4`
-- Version code: `32`
+- Version: `2.7.0-beta.4.5`
+- Version code: `33`
 - Minimum Android: Android 8.0 / API 26
 
 Beta 4.4 contains the unified website account bridge on the API side. It records the fused GPS fix timestamp separately from the 10 Hz sensor clock. The backend derives route distance and evidence-covered duration from persisted GPS fixes; client-supplied distance and duration are not used for eligibility or XP. Existing Android users keep their user IDs, trips, XP and reward ledgers.
 
-The signed APK/AAB release workflow runs backend typecheck/tests/audit, Android unit tests, the distribution preflight, package ID/version checks, signing-certificate continuity against published Beta 4.3, and SHA-256 generation before creating the prerelease.
+The signed APK/AAB release workflow runs backend typecheck/tests/audit, Android unit tests, the distribution preflight, package ID/version checks, signing-certificate continuity against published Beta 4.4, and SHA-256 generation before creating the prerelease.
 
-Use the original beta signing certificate. Never uninstall or clear app storage during an update. Never distribute debug APKs as the beta.
+Use the original beta signing certificate; Beta 4.5 is signed with the same certificate as Beta 4.4 so existing installs update in place. Never uninstall or clear app storage during an update. Never distribute debug APKs as the beta.
 
 ## Deployment prerequisites
 
@@ -17,7 +17,7 @@ Use the original beta signing certificate. Never uninstall or clear app storage 
 2. Set the same random 32+ character `CREDISAFE_WEB_LINK_SECRET` on Render and Vercel.
 3. Set Vercel `CREDISAFE_API_URL` to the deployed Android API origin.
 4. Deploy the API, then the website.
-5. Complete the account-link, verified-history, cross-account isolation, replay protection, and device acceptance tests before general distribution.
+5. Complete the account-link, account-status visibility, verified-history, cross-account isolation, replay protection, and device acceptance tests before general distribution.
 
 Do not commit `.env`, `local.properties`, `signing.properties`, keystore files, or release binaries.
 

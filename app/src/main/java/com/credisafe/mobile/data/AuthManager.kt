@@ -35,6 +35,7 @@ class AuthManager(context: Context) {
     fun hasSessionMaterial(): Boolean = repository.hasSessionMaterial()
     suspend fun getValidAccessToken(forceRefresh: Boolean = false): String? =
         repository.getValidAccessToken(forceRefresh)
+    suspend fun getAccountSummary() = repository.getAccountSummary()
     suspend fun refreshRemoteConfig() = repository.refreshRemoteConfig()
     fun getCachedRemoteConfigJson(): String? = repository.getCachedRemoteConfigJson()
     fun getCachedRemoteConfigVersion(): Int = repository.getCachedRemoteConfigVersion()

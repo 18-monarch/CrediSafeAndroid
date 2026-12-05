@@ -1,4 +1,4 @@
-# CrediSafe Android v2.7 — Open Mobility Beta 4.4
+# CrediSafe Android v2.7 — Open Mobility Beta 4.5
 
 CrediSafe is a native Android telematics beta for recording journeys, rejecting non-driving activity, estimating driving safety, and synchronizing server-authoritative XP.
 
@@ -48,8 +48,8 @@ The API accepts up to 2.5 MB of compressed telemetry per trip. Because the Andro
 
 ```text
 Package: com.credisafe.mobile
-Version: 2.7.0-beta.4.4
-Version code: 32
+Version: 2.7.0-beta.4.5
+Version code: 33
 Minimum Android: Android 8.0 / API 26
 Default API: https://credisafeandroid.onrender.com/v1/
 ```
