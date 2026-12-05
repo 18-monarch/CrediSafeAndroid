@@ -86,6 +86,9 @@ class CrediSafeDb(context: Context) :
             safeAdd(db, "trips", "mobility_reason", "TEXT")
             safeAdd(db, "trips", "road_match_ratio", "REAL NOT NULL DEFAULT 0")
         }
+        if (oldVersion < 9) {
+            safeAdd(db, "sensor_samples", "location_timestamp_ms", "INTEGER")
+        }
         addTripIntelligenceIndexes(db)
     }
 
@@ -180,6 +183,7 @@ class CrediSafeDb(context: Context) :
                 vertical_acc REAL,
                 jerk_long REAL,
                 jerk_lat REAL,
+                location_timestamp_ms INTEGER,
                 FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE CASCADE
             )
             """.trimIndent(),
@@ -335,8 +339,8 @@ class CrediSafeDb(context: Context) :
                 INSERT INTO sensor_samples(
                     trip_id,timestamp_ms,latitude,longitude,accuracy_m,
                     speed_kmh,bearing_deg,ax,ay,az,gx,gy,gz,lax,lay,laz,
-                    rx,ry,rz,rw,long_acc,lat_acc,vertical_acc,jerk_long,jerk_lat
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    rx,ry,rz,rw,long_acc,lat_acc,vertical_acc,jerk_long,jerk_lat,location_timestamp_ms
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """.trimIndent(),
             )
             samples.forEach { s ->
@@ -366,6 +370,7 @@ class CrediSafeDb(context: Context) :
                 bindDouble(stmt, 23, s.verticalAcc)
                 bindDouble(stmt, 24, s.jerkLong)
                 bindDouble(stmt, 25, s.jerkLat)
+                if (s.locationTimestampMs == null) stmt.bindNull(26) else stmt.bindLong(26, s.locationTimestampMs)
                 stmt.executeInsert()
             }
             db.setTransactionSuccessful()
@@ -468,16 +473,19 @@ class CrediSafeDb(context: Context) :
         status: String,
         eligibilityReason: String?,
         breakdownJson: String?,
+        distanceM: Double? = null,
+        durationMs: Long? = null,
     ) {
         writableDatabase.execSQL(
             """
             UPDATE trips SET
                 xp=?, reward_points=?, safety_score=?,
                 status=?, eligibility_reason=?, xp_breakdown_json=?,
+                distance_m=COALESCE(?, distance_m), duration_ms=COALESCE(?, duration_ms),
                 sync_status='SYNCED', last_sync_at=?
             WHERE id=?
             """.trimIndent(),
-            arrayOf<Any?>(xp, points, safetyScore?.coerceIn(0, 100), status, eligibilityReason, breakdownJson, System.currentTimeMillis(), tripId),
+            arrayOf<Any?>(xp, points, safetyScore?.coerceIn(0, 100), status, eligibilityReason, breakdownJson, distanceM, durationMs, System.currentTimeMillis(), tripId),
         )
     }
 
@@ -647,7 +655,8 @@ class CrediSafeDb(context: Context) :
                     getDoubleOrNull(c, "lat_acc"),
                     getDoubleOrNull(c, "vertical_acc"),
                     getDoubleOrNull(c, "jerk_long"),
-                    getDoubleOrNull(c, "jerk_lat")
+                    getDoubleOrNull(c, "jerk_lat"),
+                    getLongOrNull(c, "location_timestamp_ms")
                 )
             }
         }
@@ -852,6 +861,6 @@ class CrediSafeDb(context: Context) :
 
     companion object {
         private const val DB_NAME = "credisafe.db"
-        private const val DB_VERSION = 8
+        private const val DB_VERSION = 9
     }
 }
