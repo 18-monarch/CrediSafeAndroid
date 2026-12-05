@@ -274,7 +274,7 @@ app_status_client = require_text(
 )
 app_status_auth = require_text(
     "app/src/main/java/com/credisafe/mobile/data/AuthRepository.kt",
-    ["reportAppClientStatus", "BuildConfig.VERSION_NAME", "BuildConfig.VERSION_CODE"],
+    ["queueAppClientStatus", "BuildConfig.VERSION_NAME", "BuildConfig.VERSION_CODE"],
 )
 account_status_service = require_text(
     "backend/src/services/accountStatusService.ts",
