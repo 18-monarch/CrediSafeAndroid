@@ -63,8 +63,8 @@ class AuthRepository(context: Context, private val api: CloudApi) {
                             body.refreshExpiresIn
                         )
                     }
-                    // Report the installed build without making login depend on telemetry.
-                    runCatching { reportAppClientStatus(body.accessToken) }
+                    // Report the installed build in the background; never delay login for status telemetry.
+                    queueAppClientStatus(body.accessToken)
                     // Remote configuration is best-effort. Login must still succeed
                     // when the app is offline or the configuration endpoint is waking.
                     runCatching { refreshRemoteConfig() }
@@ -199,16 +199,18 @@ class AuthRepository(context: Context, private val api: CloudApi) {
             }
         }
 
-    private suspend fun reportAppClientStatus(accessToken: String) {
-        runCatching {
-            api.updateAppClientStatus(
-                authorization = "Bearer $accessToken",
-                request = AppClientStatusRequest(
-                    appVersion = BuildConfig.VERSION_NAME,
-                    versionCode = BuildConfig.VERSION_CODE,
-                    distributionChannel = BuildConfig.DISTRIBUTION_CHANNEL,
-                ),
-            )
+    private fun queueAppClientStatus(accessToken: String) {
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                api.updateAppClientStatus(
+                    authorization = "Bearer $accessToken",
+                    request = AppClientStatusRequest(
+                        appVersion = BuildConfig.VERSION_NAME,
+                        versionCode = BuildConfig.VERSION_CODE,
+                        distributionChannel = BuildConfig.DISTRIBUTION_CHANNEL,
+                    ),
+                )
+            }
         }
     }
 
@@ -225,7 +227,7 @@ class AuthRepository(context: Context, private val api: CloudApi) {
 
             // This check-in is best-effort; an offline status update must never hide
             // the account identity or turn an unavailable connection into "not linked".
-            reportAppClientStatus(token)
+            queueAppClientStatus(token)
             var response = api.getAccountMe("Bearer $token")
             if (response.code() == 401) {
                 token = getValidAccessToken(forceRefresh = true)
