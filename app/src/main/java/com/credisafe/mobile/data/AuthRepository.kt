@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.credisafe.mobile.data.api.AuthRequest
+import com.credisafe.mobile.data.api.AccountMeResponse
 import com.credisafe.mobile.data.api.AuthApiErrorEnvelope
 import com.credisafe.mobile.data.api.CloudApi
 import com.credisafe.mobile.data.api.RefreshSessionRequest
@@ -193,6 +194,48 @@ class AuthRepository(context: Context, private val api: CloudApi) {
                 }
             }
         }
+
+    /**
+     * Fetch account identity and website-link status from the authenticated API.
+     * A failed network check is reported as unknown; it never means "not linked".
+     */
+    suspend fun getAccountSummary(): Result<AccountMeResponse> = withContext(Dispatchers.IO) {
+        try {
+            var token = getValidAccessToken()
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Your saved CrediSafe session needs sign-in.")
+                )
+
+            var response = api.getAccountMe("Bearer $token")
+            if (response.code() == 401) {
+                token = getValidAccessToken(forceRefresh = true)
+                    ?: return@withContext Result.failure(
+                        IllegalStateException("Your CrediSafe session has expired. Please sign in again.")
+                    )
+                response = api.getAccountMe("Bearer $token")
+            }
+
+            val body = if (response.isSuccessful) response.body() else null
+            if (body != null) {
+                Result.success(body)
+            } else {
+                val message = when (response.code()) {
+                    401, 403 -> "Your CrediSafe session needs attention. Please sign in again."
+                    else -> "Account status could not be verified right now. Please retry."
+                }
+                Result.failure(IllegalStateException(message))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    "Account status is temporarily unavailable. Check your connection and retry.",
+                    error,
+                )
+            )
+        }
+    }
 
     /**
      * Fetch and securely cache the current allow-listed remote configuration.
