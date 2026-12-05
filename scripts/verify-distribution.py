@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=33",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.5",
+        "CREDISAFE_VERSION_CODE=34",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.6",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -132,6 +132,9 @@ required_files = [
     "app/src/main/java/com/credisafe/mobile/AccountStatusCard.kt",
     "backend/src/services/accountStatusService.ts",
     "backend/tests/unit/accountStatus.test.ts",
+    "backend/src/services/androidAppStatus.ts",
+    "backend/tests/unit/androidAppStatus.test.ts",
+    "backend/migrations/20261206000000_android_app_status.sql",
     "docs/ANDROID_ACCOUNT_STATUS.md",
     "backend/src/services/roadContextService.ts",
     "backend/src/services/safetyRulesV2.ts",
@@ -255,7 +258,23 @@ web_bridge_migration = require_text(
 
 account_status_api = require_text(
     "backend/src/api/v1.ts",
-    ["router.get('/account/me'", "buildAccountStatusPayload", "Cache-Control"],
+    ["router.get('/account/me'", "router.post('/account/app-status'", "normalizeAndroidAppStatus", "buildAccountStatusPayload", "Cache-Control"],
+)
+app_status_service = require_text(
+    "backend/src/services/androidAppStatus.ts",
+    ["normalizeAndroidAppStatus", "website-beta", "versionCode"],
+)
+app_status_migration = require_text(
+    "backend/migrations/20261206000000_android_app_status.sql",
+    ["CREATE TABLE IF NOT EXISTS public.android_app_status", "version_code", "last_seen_at"],
+)
+app_status_client = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
+    ['@POST("account/app-status")', "AppClientStatusRequest", "distributionChannel"],
+)
+app_status_auth = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/AuthRepository.kt",
+    ["reportAppClientStatus", "BuildConfig.VERSION_NAME", "BuildConfig.VERSION_CODE"],
 )
 account_status_service = require_text(
     "backend/src/services/accountStatusService.ts",
@@ -285,6 +304,11 @@ account_status_docs = require_text(
 beta45_workflow = require_text(
     ".github/workflows/publish-beta4-5.yml",
     ["VERSION: '2.7.0-beta.4.5'", "CODE: '33'", "Same signing certificate as published Beta 4.4: VERIFIED", "gh release create"],
+)
+
+beta46_workflow = require_text(
+    ".github/workflows/publish-beta4-6.yml",
+    ["VERSION: '2.7.0-beta.4.6'", "CODE: '34'", "Same signing certificate as published Beta 4.5: VERIFIED", "gh release create"],
 )
 
 web_bridge_workflow = require_text(
@@ -343,6 +367,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.5 account identity verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.6 account identity verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
