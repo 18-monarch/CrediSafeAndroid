@@ -3,6 +3,8 @@ package com.credisafe.mobile.data
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.credisafe.mobile.BuildConfig
+import com.credisafe.mobile.data.api.AppClientStatusRequest
 import com.credisafe.mobile.data.api.AuthRequest
 import com.credisafe.mobile.data.api.AccountMeResponse
 import com.credisafe.mobile.data.api.AuthApiErrorEnvelope
@@ -61,6 +63,8 @@ class AuthRepository(context: Context, private val api: CloudApi) {
                             body.refreshExpiresIn
                         )
                     }
+                    // Report the installed build in the background; never delay login for status telemetry.
+                    queueAppClientStatus(body.accessToken)
                     // Remote configuration is best-effort. Login must still succeed
                     // when the app is offline or the configuration endpoint is waking.
                     runCatching { refreshRemoteConfig() }
@@ -195,6 +199,21 @@ class AuthRepository(context: Context, private val api: CloudApi) {
             }
         }
 
+    private fun queueAppClientStatus(accessToken: String) {
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                api.updateAppClientStatus(
+                    authorization = "Bearer $accessToken",
+                    request = AppClientStatusRequest(
+                        appVersion = BuildConfig.VERSION_NAME,
+                        versionCode = BuildConfig.VERSION_CODE,
+                        distributionChannel = BuildConfig.DISTRIBUTION_CHANNEL,
+                    ),
+                )
+            }
+        }
+    }
+
     /**
      * Fetch account identity and website-link status from the authenticated API.
      * A failed network check is reported as unknown; it never means "not linked".
@@ -206,6 +225,9 @@ class AuthRepository(context: Context, private val api: CloudApi) {
                     IllegalStateException("Your saved CrediSafe session needs sign-in.")
                 )
 
+            // This check-in is best-effort; an offline status update must never hide
+            // the account identity or turn an unavailable connection into "not linked".
+            queueAppClientStatus(token)
             var response = api.getAccountMe("Bearer $token")
             if (response.code() == 401) {
                 token = getValidAccessToken(forceRefresh = true)
