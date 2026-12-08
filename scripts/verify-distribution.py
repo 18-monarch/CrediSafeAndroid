@@ -341,7 +341,12 @@ trip_finalize = require_text(
     "backend/src/services/tripService.ts",
     ["authoritativeXp: safeNumber(xpTotal?.total)", "authoritativePoints: safeNumber(rewardTotal?.total)"],
 )
-if "xp: decision.confirmedXp" in trip_finalize or "reward_points: decision.rewardPoints" in trip_finalize:
+trip_update_start = trip_finalize.find("await trx('trips').where({ id: tripId }).update({")
+trip_update_end = trip_finalize.find("await trx('trip_metrics')", trip_update_start)
+trip_update_block = trip_finalize[trip_update_start:trip_update_end] if trip_update_start >= 0 and trip_update_end > trip_update_start else ""
+if not trip_update_block:
+    failures.append("Trip finalization update block could not be located for schema verification.")
+elif "xp: decision.confirmedXp" in trip_update_block or "reward_points: decision.rewardPoints" in trip_update_block:
     failures.append("Trip finalization still attempts to write ledger values into trips columns.")
 telemetry_limits = require_text(
     "backend/src/services/telemetryService.ts",
@@ -361,7 +366,7 @@ trip_upload_regression_test = require_text(
 )
 sync_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
-    ["last_sync_error", "lastSyncError", "DB_VERSION = 10"],
+    ["last_sync_error", "lastSyncError", "DB_VERSION = 11"],
 )
 sync_presentation = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncPresentation.kt",
