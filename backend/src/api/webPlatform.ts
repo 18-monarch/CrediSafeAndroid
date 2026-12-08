@@ -4,6 +4,7 @@ import { validate as isUuid } from 'uuid';
 import db from '../db/knex.js';
 import { authMiddleware, type AuthRequest } from '../middleware/authMiddleware.js';
 import { verifyWebBridgeSignature, verifyWebRequestSignature } from '../services/webBridgeSignature.js';
+import { websiteVehicleExternalId } from '../services/vehicleService.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -408,31 +409,50 @@ router.post('/vehicles', async (req: AuthRequest, res) => {
   try {
     const link = await requireLinkedAccount(userId, res);
     if (!link) return;
+    const registrationNumber = cleanText(req.body?.registrationNumber, 20)?.toUpperCase() ?? '';
+    const externalId = registrationNumber.length >= 4
+      ? websiteVehicleExternalId(userId, registrationNumber)
+      : randomUUID();
     const vehicle = normalizeVehicle({
-      id: randomUUID(),
-      registrationNumber: req.body?.registrationNumber,
+      id: externalId,
+      registrationNumber,
       makeModel: req.body?.makeModel,
       vehicleType: req.body?.vehicleType,
       isPrimary: req.body?.isPrimary,
     });
     if (!vehicle) return fail(res, 422, 'invalid_vehicle', 'Enter valid vehicle details.');
-    const id = randomUUID();
-    await db.transaction(async trx => {
-      if (vehicle.isPrimary) await trx('vehicles').where({ user_id: userId }).update({ is_primary: false });
-      await trx('vehicles').insert({
-        id,
-        user_id: userId,
+
+    const saved = await db.transaction(async trx => {
+      const existing = await trx('vehicles')
+        .where({ user_id: userId, external_vehicle_id: vehicle.externalVehicleId })
+        .forUpdate()
+        .first();
+
+      if (vehicle.isPrimary) {
+        await trx('vehicles').where({ user_id: userId }).update({ is_primary: false });
+      }
+
+      const id = existing?.id ?? randomUUID();
+      const vehicleValues = {
+        external_vehicle_id: vehicle.externalVehicleId,
         registration_number: vehicle.registrationNumber,
         make_model: vehicle.makeModel,
         vehicle_type: vehicle.vehicleType,
         is_primary: vehicle.isPrimary,
         verification_status: 'UNVERIFIED',
         source_platform: 'WEBSITE',
-      });
+      };
+      if (existing) {
+        await trx('vehicles').where({ id: existing.id, user_id: userId }).update(vehicleValues);
+      } else {
+        await trx('vehicles').insert({ id, user_id: userId, ...vehicleValues });
+      }
+      return { id, ...vehicleValues };
     });
+
     res.set('Cache-Control', 'private, no-store');
     return res.status(201).json({
-      id,
+      id: saved.id,
       registrationNumber: vehicle.registrationNumber,
       makeModel: vehicle.makeModel,
       vehicleType: vehicle.vehicleType,
