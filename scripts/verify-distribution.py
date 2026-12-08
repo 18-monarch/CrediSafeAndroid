@@ -338,6 +338,9 @@ sync_presentation_tests = require_text(
 sync_ui = require_text(
     "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
     ["Retry pending sync", "telemetry.syncRevision", "SYNC BLOCKED"],
+    ["VehicleSyncRequest", "syncVehicles", "router.get('/vehicles')", "router.post('/vehicles')"],
+    ["styleRequested", "styleReady", "renderCrediSafeRoute"],
+    ["MAX_COMPRESSED_BYTES = 10_000_000", "MAX_UNCOMPRESSED_BYTES = 50_000_000", "limit: '16mb'"],
 )
 
 web_bridge_workflow = require_text(
