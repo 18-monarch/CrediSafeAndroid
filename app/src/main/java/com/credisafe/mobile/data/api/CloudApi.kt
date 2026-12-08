@@ -237,6 +237,28 @@ data class WebsiteConnectionResponse(
 )
 
 @Serializable
+data class VehicleSyncRequest(
+    val id: String,
+    val make: String,
+    val model: String,
+    val makeModel: String,
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+)
+
+@Serializable
+data class VehicleSyncResponse(
+    val id: String,
+    val make: String = "",
+    val model: String = "",
+    val makeModel: String = "",
+    val registrationNumber: String = "",
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+    val verificationStatus: String = "UNVERIFIED",
+)
+
+@Serializable
 data class AppClientStatusRequest(
     val appVersion: String,
     val versionCode: Int,
@@ -301,6 +323,12 @@ interface CloudApi {
 
     @GET("trips")
     suspend fun listTrips(): Response<List<TripUploadRequest>>
+
+    @GET("vehicles")
+    suspend fun listVehicles(): Response<List<VehicleSyncResponse>>
+
+    @POST("vehicles")
+    suspend fun upsertVehicle(@Body request: VehicleSyncRequest): Response<VehicleSyncResponse>
 
     @POST("road/context")
     suspend fun getRoadContext(@Body request: RoadContextRequest): Response<RoadContextResponse>
