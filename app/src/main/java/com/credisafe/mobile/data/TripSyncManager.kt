@@ -6,6 +6,7 @@ import com.credisafe.mobile.data.api.CloudApi
 import com.credisafe.mobile.data.api.EventUpload
 import com.credisafe.mobile.data.api.TelemetryUploadRequest
 import com.credisafe.mobile.data.api.TripUploadRequest
+import com.credisafe.mobile.data.api.VehicleSyncRequest
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
