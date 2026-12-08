@@ -423,6 +423,8 @@ router.post('/vehicles', async (req: AuthRequest, res) => {
     if (!vehicle) return fail(res, 422, 'invalid_vehicle', 'Enter valid vehicle details.');
 
     const saved = await db.transaction(async trx => {
+      // Share one per-user serialization lock with native vehicle updates.
+      await trx('users').where({ id: userId }).forUpdate().first();
       const existing = await trx('vehicles')
         .where({ user_id: userId, external_vehicle_id: vehicle.externalVehicleId })
         .forUpdate()
