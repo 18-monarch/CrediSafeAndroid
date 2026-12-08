@@ -14,8 +14,12 @@ import okhttp3.Authenticator
 import okhttp3.OkHttpClient
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
+import org.json.JSONObject
+import retrofit2.Response
 import retrofit2.Retrofit
 import java.util.concurrent.TimeUnit
+
+class NonRetryableTripSyncException(message: String) : IllegalStateException(message)
 
 class TripSyncManager(context: Context) {
     private val db = CrediSafeDb(context.applicationContext)
@@ -62,6 +66,27 @@ class TripSyncManager(context: Context) {
             .create(CloudApi::class.java)
     }
 
+    private fun <T> httpFailure(stage: String, response: Response<T>): IllegalStateException {
+        val rawBody = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
+        return httpFailure(stage, response.code(), rawBody)
+    }
+
+    private fun httpFailure(stage: String, code: Int, rawBody: String): IllegalStateException {
+        val serverMessage = runCatching {
+            val root = JSONObject(rawBody)
+            val nestedError = root.optJSONObject("error")
+            listOf(
+                root.optString("message"),
+                nestedError?.optString("message").orEmpty(),
+                nestedError?.optString("code").orEmpty(),
+                root.optString("error"),
+            ).firstOrNull { it.isNotBlank() && it != "null" }
+        }.getOrNull()?.take(180)
+
+        val suffix = serverMessage?.let { ": $it" }.orEmpty()
+        return IllegalStateException("$stage (HTTP $code)$suffix".take(360))
+    }
+
     suspend fun checkHealth(): Boolean {
         return try {
             val response = api.checkHealth()
@@ -81,7 +106,8 @@ class TripSyncManager(context: Context) {
         if (pending.isEmpty()) return Result.success(0)
 
         var syncedCount = 0
-        var lastError: Throwable? = null
+        var retryableFailureCount = 0
+        var lastRetryableError: Throwable? = null
 
         for (trip in pending) {
             try {
@@ -129,7 +155,7 @@ class TripSyncManager(context: Context) {
 
                 val createResponse = api.createTrip(createRequest)
                 if (!createResponse.isSuccessful) {
-                    throw Exception("Failed to create trip: ${createResponse.code()}")
+                    throw httpFailure("Trip upload failed", createResponse)
                 }
 
                 val events = db.listEvents(trip.id, userId).map {
@@ -147,7 +173,7 @@ class TripSyncManager(context: Context) {
                 if (events.isNotEmpty()) {
                     val eventResponse = api.uploadEvents(trip.id, events)
                     if (!eventResponse.isSuccessful) {
-                        throw Exception("Failed to upload events: ${eventResponse.code()}")
+                        throw httpFailure("Driving-event upload failed", eventResponse)
                     }
                 }
 
@@ -176,7 +202,7 @@ class TripSyncManager(context: Context) {
                     )
                     val telemetryResponse = api.uploadTelemetry(trip.id, telemetryRequest)
                     if (!telemetryResponse.isSuccessful) {
-                        throw Exception("Failed to upload telemetry: ${telemetryResponse.code()}")
+                        throw httpFailure("GPS and sensor upload failed", telemetryResponse)
                     }
                 }
 
@@ -184,12 +210,18 @@ class TripSyncManager(context: Context) {
                 val body = completeResponse.body()
                 if (!completeResponse.isSuccessful || body?.success != true) {
                     val errorBody = completeResponse.errorBody()?.string().orEmpty()
-                    if (completeResponse.code() == 409 && errorBody.contains("gps_fix_timestamp_required")) {
-                        throw IllegalStateException(
-                            "This journey was recorded before GPS-fix timestamps were supported. Update to Beta 4.4 and record a new journey; old pending GPS samples cannot be retroactively verified."
+                    if (completeResponse.code() == 409 && errorBody.contains("gps_fix_timestamp_required", ignoreCase = true)) {
+                        throw NonRetryableTripSyncException(
+                            "This journey was recorded with an older GPS format. Update CrediSafe to Beta 4.4 or newer and record a new journey; the missing GPS-fix timestamps in this existing recording cannot be recovered."
                         )
                     }
-                    throw Exception("Failed to complete trip: ${completeResponse.code()}")
+                    if (!completeResponse.isSuccessful) {
+                        throw httpFailure("Journey verification failed", completeResponse.code(), errorBody)
+                    }
+                    throw IllegalStateException(
+                        body?.message?.takeIf { it.isNotBlank() }
+                            ?: "The server did not confirm journey verification."
+                    )
                 }
                 // Do not mark the trip synchronized until the server's full,
                 // authoritative decision has been persisted locally.
@@ -222,16 +254,30 @@ class TripSyncManager(context: Context) {
                 )
                 syncedCount++
             } catch (e: Exception) {
-                db.updateSyncStatus(trip.id, "FAILED")
-                lastError = e
+                val message = e.message
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                    ?.take(400)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: e::class.java.simpleName.ifBlank { "Unknown sync error" }
+                val blocked = e is NonRetryableTripSyncException
+                db.updateSyncStatus(trip.id, if (blocked) "BLOCKED" else "FAILED", message)
+
+                // A blocked legacy journey is excluded from future batches. Only
+                // transient failures should keep WorkManager's retry chain active.
+                if (!blocked) {
+                    retryableFailureCount++
+                    lastRetryableError = e
+                }
             }
         }
 
-        return if (lastError != null) {
+        return if (retryableFailureCount > 0) {
+            val lastMessage = lastRetryableError?.message.orEmpty()
             Result.failure(
                 IllegalStateException(
-                    "Synchronized $syncedCount journey(s); at least one journey still requires retry.",
-                    lastError,
+                    "Synchronized $syncedCount journey(s); $retryableFailureCount journey(s) still require retry. $lastMessage",
+                    lastRetryableError,
                 )
             )
         } else {
