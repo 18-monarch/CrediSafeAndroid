@@ -91,16 +91,16 @@ jobs:
           test -n "$BETA_KEY_PASSWORD"
           mkdir -p .signing
           printf '%s' "$BETA_KEYSTORE_BASE64" | base64 --decode > .signing/credisafe-beta.keystore
-          printf 'storeFile=.signing/credisafe-beta.keystore\\nstorePassword=%s\\nkeyAlias=%s\\nkeyPassword=%s\\n' \\
+          printf 'storeFile=.signing/credisafe-beta.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$BETA_STORE_PASSWORD" "$BETA_KEY_ALIAS" "$BETA_KEY_PASSWORD" > signing.properties
           chmod 600 signing.properties .signing/credisafe-beta.keystore
 
       - name: Configure production API endpoints
         shell: bash
         run: |
-          printf '%s\\n' \\
-            'CREDISAFE_API_DEBUG_URL=https://credisafeandroid.onrender.com/v1/' \\
-            'CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/' \\
+          printf '%s\n' \
+            'CREDISAFE_API_DEBUG_URL=https://credisafeandroid.onrender.com/v1/' \
+            'CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/' \
             > local.properties
 
       - name: Build and test signed APK/AAB
@@ -125,8 +125,8 @@ jobs:
           [[ "$BADGING" == *"versionCode='$CODE'"* ]]
           [[ "$BADGING" == *"versionName='$VERSION'"* ]]
 
-          gh release download v2.7.0-beta.4.6 \\
-            --pattern 'CrediSafe-2.7.0-beta.4.6.apk' \\
+          gh release download v2.7.0-beta.4.6 \
+            --pattern 'CrediSafe-2.7.0-beta.4.6.apk' \
             --dir reference-beta4-6
 
           OLD_CERT="$("$TOOLS/apksigner" verify --print-certs reference-beta4-6/CrediSafe-2.7.0-beta.4.6.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
@@ -185,13 +185,13 @@ jobs:
           - SHA-256 checksums for the APK and AAB
           EOF
 
-          gh release create "v$VERSION" \\
-            "release-output/$APK" \\
-            "release-output/$AAB" \\
-            release-output/SHA256SUMS.txt \\
-            --target "$GITHUB_SHA" \\
-            --title "CrediSafe v$VERSION — Trip Sync Recovery" \\
-            --notes-file RELEASE_NOTES.md \\
+          gh release create "v$VERSION" \
+            "release-output/$APK" \
+            "release-output/$AAB" \
+            release-output/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" \
+            --title "CrediSafe v$VERSION — Trip Sync Recovery" \
+            --notes-file RELEASE_NOTES.md \
             --prerelease
 
           echo "APK: https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$APK"
