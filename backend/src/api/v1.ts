@@ -216,10 +216,10 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
     if (existing) {
       await db('vehicles').where({ id, user_id: req.userId! }).update(values);
     } else {
-      if (isPrimary) await db('vehicles').where({ user_id: req.userId }).update({ is_primary: false });
+      if (isPrimary) await db('vehicles').where({ user_id: req.userId! }).update({ is_primary: false });
       await db('vehicles').insert({ id, user_id: req.userId!, verification_status: 'UNVERIFIED', ...values });
     }
-    const saved = await db('vehicles').where({ id, user_id: req.userId }).first();
+    const saved = await db('vehicles').where({ id, user_id: req.userId! }).first();
     res.set('Cache-Control', 'private, no-store');
     return res.status(existing ? 200 : 201).json({
       id: saved.id,
