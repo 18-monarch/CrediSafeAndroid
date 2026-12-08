@@ -72,7 +72,6 @@ fun OpenMobilityMap(
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
                 Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_LOW_MEMORY -> mapView.onLowMemory()
                 Lifecycle.Event.ON_DESTROY -> {
                     if (!destroyed) {
                         destroyed = true
