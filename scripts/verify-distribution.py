@@ -338,9 +338,22 @@ sync_presentation_tests = require_text(
 sync_ui = require_text(
     "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
     ["Retry pending sync", "telemetry.syncRevision", "SYNC BLOCKED"],
-    ["VehicleSyncRequest", "syncVehicles", "router.get('/vehicles')", "router.post('/vehicles')"],
+)
+platform_integrity = require_text(
+    "backend/src/api/v1.ts",
+    ["router.get('/vehicles')", "router.post('/vehicles')", "vehicle_owner_conflict"],
+)
+map_integrity = require_text(
+    "app/src/main/java/com/credisafe/mobile/OpenMobilityMap.kt",
     ["styleRequested", "styleReady", "renderCrediSafeRoute"],
-    ["MAX_COMPRESSED_BYTES = 10_000_000", "MAX_UNCOMPRESSED_BYTES = 50_000_000", "limit: '16mb'"],
+)
+telemetry_limits = require_text(
+    "backend/src/services/telemetryService.ts",
+    ["MAX_COMPRESSED_BYTES = 10_000_000", "MAX_UNCOMPRESSED_BYTES = 50_000_000"],
+)
+transport_limits = require_text(
+    "backend/src/server.ts",
+    ["limit: '16mb'", "telemetry_payload_too_large"],
 )
 
 web_bridge_workflow = require_text(
