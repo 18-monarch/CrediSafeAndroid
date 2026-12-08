@@ -321,7 +321,7 @@ trip_upload_contract = require_text(
 )
 trip_upload_regression_test = require_text(
     "app/src/test/java/com/credisafe/mobile/TripSyncRequestSerializationTest.kt",
-    ["eligibleClassificationIsAlwaysIncludedInTheUploadPayload", '"tripClassification"', '"ELIGIBLE"'],
+    ["eligibleClassificationIsAlwaysIncludedInTheUploadPayload", "tripClassification", "ELIGIBLE"],
 )
 sync_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
