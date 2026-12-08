@@ -10,7 +10,15 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 
-data class Vehicle(\n    val id: String,\n    val make: String,\n    val model: String,\n    val registrationNumber: String = \"\",\n    val vehicleType: String = \"other\",\n    val isPrimary: Boolean = false,\n    val verificationStatus: String = \"UNVERIFIED\",\n)
+data class Vehicle(
+    val id: String,
+    val make: String,
+    val model: String,
+    val registrationNumber: String = "",
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+    val verificationStatus: String = "UNVERIFIED",
+)
 
 data class VerifiedProgress(
     val totalXp: Int = 0,
@@ -91,6 +99,12 @@ class CrediSafeDb(context: Context) :
         }
         if (oldVersion < 10) {
             safeAdd(db, "trips", "last_sync_error", "TEXT")
+        }
+        if (oldVersion < 11) {
+            safeAdd(db, "vehicles", "registration_number", "TEXT")
+            safeAdd(db, "vehicles", "vehicle_type", "TEXT NOT NULL DEFAULT 'other'")
+            safeAdd(db, "vehicles", "is_primary", "INTEGER NOT NULL DEFAULT 0")
+            safeAdd(db, "vehicles", "verification_status", "TEXT NOT NULL DEFAULT 'UNVERIFIED'")
         }
         addTripIntelligenceIndexes(db)
     }
