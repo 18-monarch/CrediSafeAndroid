@@ -23,3 +23,6 @@ Do not commit `.env`, `local.properties`, `signing.properties`, keystore files, 
 
 
 Beta 4.4 is required for the GPS-derived scoring contract. Older clients do not send locationTimestampMs; their pending journeys cannot earn verified XP under the new backend contract and must be re-recorded after updating. The new client persists GPS-fix time in its local SQLite database and sends it with each telemetry sample. The backend excludes long GPS gaps, rejects impossible jumps and writes the derived distance/duration back to Neon.
+
+
+2.7.0-beta.4.8 (versionCode 36) aligns trip finalization with the production Neon schema, accepts bounded larger GPS/sensor telemetry uploads, synchronizes the canonical Neon vehicle list with Android, and prevents repeated MapLibre style-load requests during GPS-driven recomposition.
