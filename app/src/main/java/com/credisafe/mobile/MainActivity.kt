@@ -62,6 +62,7 @@ import com.credisafe.mobile.data.AuthManager
 import com.credisafe.mobile.data.validateLoginInput
 import com.credisafe.mobile.data.validateRegistrationInput
 import com.credisafe.mobile.data.CrediSafeDb
+import com.credisafe.mobile.data.TripSyncManager
 import com.credisafe.mobile.data.DrivingEvent
 import com.credisafe.mobile.data.TripRecord
 import com.credisafe.mobile.data.Vehicle
@@ -880,14 +881,27 @@ private fun LevelCard(totalXp: Int) {
 private fun DriveScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: MainActivity, auth: AuthManager) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
+    val vehicleSyncManager = remember { TripSyncManager(context) }
     var selectedVehicleId by remember { mutableStateOf(auth.getSelectedVehicleId()) }
     var vehicles by remember { mutableStateOf(emptyList<Vehicle>()) }
+    var vehicleSyncError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        vehicles = db.listVehicles(auth.getUserId() ?: "")
-        if (selectedVehicleId == null && vehicles.isNotEmpty()) {
-            selectedVehicleId = vehicles.first().id
-            auth.setSelectedVehicleId(selectedVehicleId)
+    LaunchedEffect(auth.getUserId()) {
+        val userId = auth.getUserId()
+        if (!userId.isNullOrBlank()) {
+            // Render locally saved vehicles immediately, then reconcile with Neon.
+            vehicles = db.listVehicles(userId)
+            val syncResult = vehicleSyncManager.syncVehicles()
+            vehicleSyncError = syncResult.exceptionOrNull()?.message
+            vehicles = db.listVehicles(userId)
+            if (selectedVehicleId == null || vehicles.none { it.id == selectedVehicleId }) {
+                val preferred = vehicles.firstOrNull { it.isPrimary } ?: vehicles.firstOrNull()
+                selectedVehicleId = preferred?.id
+                auth.setSelectedVehicleId(preferred?.id)
+            }
+        } else {
+            vehicles = emptyList()
+            selectedVehicleId = null
         }
     }
 
@@ -903,6 +917,9 @@ private fun DriveScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: 
                 selectedVehicleId = it.id
                 auth.setSelectedVehicleId(it.id)
             }
+        }
+        vehicleSyncError?.let {
+            Text("Vehicle sync is waiting: $it", color = Warning, fontSize = 11.sp, lineHeight = 15.sp)
         }
 
         if (telemetry.active && telemetry.route.isNotEmpty()) {
@@ -1616,6 +1633,7 @@ private fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val db = remember { CrediSafeDb(context) }
+    val vehicleSyncManager = remember { TripSyncManager(context) }
     var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
     var vehicles by remember { mutableStateOf(emptyList<Vehicle>()) }
     val compatibility = remember { CompatibilityChecker.check(context) }
@@ -1625,6 +1643,16 @@ private fun ProfileScreen(
         verifiedProgress = userId?.let(db::getVerifiedProgress)
             ?: com.credisafe.mobile.data.VerifiedProgress()
         vehicles = userId?.let(db::listVehicles).orEmpty()
+    }
+
+    LaunchedEffect(auth.getUserId()) {
+        val userId = auth.getUserId()
+        if (!userId.isNullOrBlank()) {
+            vehicleSyncManager.syncVehicles()
+            vehicles = db.listVehicles(userId)
+        } else {
+            vehicles = emptyList()
+        }
     }
 
     val xp = verifiedProgress.totalXp
@@ -1998,13 +2026,20 @@ private fun Tag(text: String, color: Color = GreenSoft) {
 
 @Composable
 private fun VehiclesProfileSection(vehicles: List<Vehicle>, userId: String, db: CrediSafeDb) {
+    val context = LocalContext.current
+    val syncManager = remember { TripSyncManager(context) }
+    val scope = rememberCoroutineScope()
     var showAddDialog by remember { mutableStateOf(false) }
     var currentVehicles by remember(vehicles) { mutableStateOf(vehicles) }
+    var syncMessage by remember { mutableStateOf<String?>(null) }
 
     Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("My Vehicles", color = White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Column {
+                    Text("My Vehicles", color = White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("Shared with your linked website account", color = Muted, fontSize = 10.sp)
+                }
                 IconButton(onClick = { showAddDialog = true }, modifier = Modifier.size(24.dp)) {
                     Icon(Icons.Default.Add, null, tint = Green, modifier = Modifier.size(18.dp))
                 }
@@ -2014,17 +2049,29 @@ private fun VehiclesProfileSection(vehicles: List<Vehicle>, userId: String, db: 
                 Text("No vehicles registered yet.", color = Muted, fontSize = 12.sp)
             } else {
                 currentVehicles.forEach { vehicle ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(32.dp).background(Surface2, CircleShape), contentAlignment = Alignment.Center) {
                             Icon(Icons.Default.DirectionsCar, null, tint = GreenSoft, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(12.dp))
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(vehicle.make, color = White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text(vehicle.model, color = Muted, fontSize = 11.sp)
+                            Text(
+                                listOfNotNull(vehicle.model.takeIf { it.isNotBlank() }, vehicle.registrationNumber)
+                                    .joinToString(" · ")
+                                    .ifBlank { "Vehicle details" },
+                                color = Muted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        if (vehicle.isPrimary) {
+                            Text("PRIMARY", color = GreenSoft, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
+            }
+            syncMessage?.let {
+                Text(it, color = Warning, fontSize = 10.sp, lineHeight = 14.sp)
             }
         }
     }
@@ -2032,19 +2079,42 @@ private fun VehiclesProfileSection(vehicles: List<Vehicle>, userId: String, db: 
     if (showAddDialog) {
         AddVehicleDialog(
             onDismiss = { showAddDialog = false },
-            onAdd = { make, model ->
-                db.insertVehicle(userId, make, model)
+            onAdd = { make, model, registrationNumber, vehicleType ->
+                db.insertVehicle(
+                    userId = userId,
+                    make = make,
+                    model = model,
+                    registrationNumber = registrationNumber,
+                    vehicleType = vehicleType,
+                    isPrimary = true,
+                )
                 currentVehicles = db.listVehicles(userId)
                 showAddDialog = false
+                scope.launch {
+                    val result = syncManager.syncVehicles()
+                    currentVehicles = db.listVehicles(userId)
+                    syncMessage = result.exceptionOrNull()?.message
+                        ?.let { "Saved on this phone. Cloud sync will retry: $it" }
+                        ?: "Vehicle synchronized with your linked CrediSafe account."
+                }
             }
         )
     }
 }
 
 @Composable
-private fun AddVehicleDialog(onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
+private fun AddVehicleDialog(onDismiss: () -> Unit, onAdd: (String, String, String, String) -> Unit) {
     var make by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
+    var registrationNumber by remember { mutableStateOf("") }
+    var vehicleType by remember { mutableStateOf("car") }
+    var typeMenuExpanded by remember { mutableStateOf(false) }
+    val vehicleTypes = listOf(
+        "car" to "Car",
+        "bike" to "Bike",
+        "scooter" to "Scooter",
+        "other" to "Other",
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2053,24 +2123,53 @@ private fun AddVehicleDialog(onDismiss: () -> Unit, onAdd: (String, String) -> U
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
+                    value = registrationNumber,
+                    onValueChange = { registrationNumber = it.uppercase().take(20) },
+                    label = { Text("Registration number") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Green, unfocusedBorderColor = Surface3, focusedTextColor = White, unfocusedTextColor = White)
+                )
+                OutlinedTextField(
                     value = make,
-                    onValueChange = { make = it },
-                    label = { Text("Make (e.g. Tesla)") },
+                    onValueChange = { make = it.take(50) },
+                    label = { Text("Make (e.g. Honda)") },
+                    singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Green, unfocusedBorderColor = Surface3, focusedTextColor = White, unfocusedTextColor = White)
                 )
                 OutlinedTextField(
                     value = model,
-                    onValueChange = { model = it },
-                    label = { Text("Model (e.g. Model 3)") },
+                    onValueChange = { model = it.take(60) },
+                    label = { Text("Model (e.g. Activa)") },
+                    singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Green, unfocusedBorderColor = Surface3, focusedTextColor = White, unfocusedTextColor = White)
                 )
+                Box {
+                    OutlinedButton(onClick = { typeMenuExpanded = true }) {
+                        Text("Vehicle type · ${vehicleTypes.first { it.first == vehicleType }.second}")
+                    }
+                    DropdownMenu(expanded = typeMenuExpanded, onDismissRequest = { typeMenuExpanded = false }) {
+                        vehicleTypes.forEach { (value, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    vehicleType = value
+                                    typeMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { if (make.isNotBlank() && model.isNotBlank()) onAdd(make, model) },
+                onClick = {
+                    if (make.isNotBlank() && model.isNotBlank() && registrationNumber.length >= 4) {
+                        onAdd(make.trim(), model.trim(), registrationNumber.trim(), vehicleType)
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Night),
-                enabled = make.isNotBlank() && model.isNotBlank()
+                enabled = make.isNotBlank() && model.isNotBlank() && registrationNumber.trim().length >= 4,
             ) {
                 Text("Add")
             }
