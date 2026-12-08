@@ -229,6 +229,7 @@ class CrediSafeDb(context: Context) :
     }
 
     private fun addTripIntelligenceIndexes(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_vehicles_user_primary_local ON vehicles(user_id, is_primary)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_trips_classification ON trips(trip_classification)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_trips_discard_after ON trips(discard_after_ms)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_trips_mobility ON trips(mobility_mode)")
