@@ -162,6 +162,78 @@ router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
   }
 });
 
+// Canonical Android vehicle registry. Clients retain a stable local UUID so
+// retries and website imports converge on one server-side vehicle identity.
+router.get('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const vehicles = await db('vehicles')
+      .select('id', 'make', 'model', 'make_model', 'registration_number', 'vehicle_type', 'is_primary', 'verification_status')
+      .where({ user_id: req.userId })
+      .orderBy('is_primary', 'desc')
+      .orderBy('created_at', 'asc');
+    res.set('Cache-Control', 'private, no-store');
+    return res.json(vehicles.map((v: any) => ({
+      id: v.id,
+      make: v.make || v.make_model || '',
+      model: v.model || '',
+      makeModel: v.make_model || [v.make, v.model].filter(Boolean).join(' '),
+      registrationNumber: v.registration_number || '',
+      vehicleType: v.vehicle_type || 'other',
+      isPrimary: v.is_primary === true,
+      verificationStatus: v.verification_status || 'UNVERIFIED',
+    })));
+  } catch {
+    return res.status(503).json({ error: { code: 'vehicles_unavailable', message: 'Vehicle details are temporarily unavailable.' } });
+  }
+});
+
+router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
+  const id = String(req.body?.id || '');
+  const make = String(req.body?.make || '').trim().slice(0, 60);
+  const model = String(req.body?.model || '').trim().slice(0, 60);
+  const makeModel = String(req.body?.makeModel || [make, model].filter(Boolean).join(' ')).trim().slice(0, 120);
+  const vehicleType = String(req.body?.vehicleType || 'other').toLowerCase();
+  const isPrimary = req.body?.isPrimary === true;
+  if (!isUuid(id) || makeModel.length < 2 || !['car', 'bike', 'scooter', 'other'].includes(vehicleType)) {
+    return res.status(422).json({ error: { code: 'invalid_vehicle', message: 'Enter a valid vehicle ID, make/model and type.' } });
+  }
+  try {
+    const existing = await db('vehicles').where({ id }).first();
+    if (existing && existing.user_id !== req.userId) {
+      return res.status(409).json({ error: { code: 'vehicle_owner_conflict', message: 'This vehicle belongs to another account.' } });
+    }
+    const values: any = {
+      make: make || makeModel,
+      model,
+      make_model: makeModel,
+      vehicle_type: vehicleType,
+      is_primary: isPrimary,
+      source_platform: 'ANDROID',
+    };
+    if (existing) {
+      await db('vehicles').where({ id, user_id: req.userId }).update(values);
+    } else {
+      if (isPrimary) await db('vehicles').where({ user_id: req.userId }).update({ is_primary: false });
+      await db('vehicles').insert({ id, user_id: req.userId, verification_status: 'UNVERIFIED', ...values });
+    }
+    const saved = await db('vehicles').where({ id, user_id: req.userId }).first();
+    res.set('Cache-Control', 'private, no-store');
+    return res.status(existing ? 200 : 201).json({
+      id: saved.id,
+      make: saved.make || saved.make_model || '',
+      model: saved.model || '',
+      makeModel: saved.make_model || makeModel,
+      registrationNumber: saved.registration_number || '',
+      vehicleType: saved.vehicle_type || 'other',
+      isPrimary: saved.is_primary === true,
+      verificationStatus: saved.verification_status || 'UNVERIFIED',
+    });
+  } catch (err: any) {
+    console.error('[vehicles] sync failed', { code: typeof err?.code === 'string' ? err.code : undefined });
+    return res.status(503).json({ error: { code: 'vehicle_sync_unavailable', message: 'Vehicle details could not be synchronized. Please retry.' } });
+  }
+});
+
 // 2. Trips
 router.post('/trips', authMiddleware, async (req: AuthRequest, res) => {
   try {
