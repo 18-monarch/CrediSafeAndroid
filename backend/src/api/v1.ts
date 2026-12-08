@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { validate as isUuid } from 'uuid';
 import { AuthError, createSession, refreshSession, revokeSession } from '../auth/authService.js';
 import { authMiddleware, AuthRequest } from '../middleware/authMiddleware.js';
 import * as tripService from '../services/tripService.js';
@@ -168,7 +169,7 @@ router.get('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
   try {
     const vehicles = await db('vehicles')
       .select('id', 'make', 'model', 'make_model', 'registration_number', 'vehicle_type', 'is_primary', 'verification_status')
-      .where({ user_id: req.userId })
+      .where({ user_id: req.userId! })
       .orderBy('is_primary', 'desc')
       .orderBy('created_at', 'asc');
     res.set('Cache-Control', 'private, no-store');
@@ -192,6 +193,7 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
   const make = String(req.body?.make || '').trim().slice(0, 60);
   const model = String(req.body?.model || '').trim().slice(0, 60);
   const makeModel = String(req.body?.makeModel || [make, model].filter(Boolean).join(' ')).trim().slice(0, 120);
+  const registrationNumber = String(req.body?.registrationNumber || '').trim().toUpperCase().slice(0, 20);
   const vehicleType = String(req.body?.vehicleType || 'other').toLowerCase();
   const isPrimary = req.body?.isPrimary === true;
   if (!isUuid(id) || makeModel.length < 2 || !['car', 'bike', 'scooter', 'other'].includes(vehicleType)) {
@@ -209,9 +211,10 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
       vehicle_type: vehicleType,
       is_primary: isPrimary,
       source_platform: 'ANDROID',
+      ...(registrationNumber ? { registration_number: registrationNumber } : {}),
     };
     if (existing) {
-      await db('vehicles').where({ id, user_id: req.userId }).update(values);
+      await db('vehicles').where({ id, user_id: req.userId! }).update(values);
     } else {
       if (isPrimary) await db('vehicles').where({ user_id: req.userId }).update({ is_primary: false });
       await db('vehicles').insert({ id, user_id: req.userId, verification_status: 'UNVERIFIED', ...values });
