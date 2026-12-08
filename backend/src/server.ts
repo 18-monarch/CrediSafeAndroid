@@ -33,8 +33,8 @@ app.use(cors({
   methods: ['GET', 'POST'],
 }));
 app.use(compression());
-// Compressed telemetry is base64-encoded in JSON. The accepted 2.5 MB binary payload
-// expands to about 3.34 MB before metadata, so allow the full contract payload.
+// Compressed telemetry is base64-encoded in JSON. A bounded 10 MB binary payload
+// expands to about 13.34 MB before metadata; 16 MB accepts the full request.
 app.use(express.json({ limit: '16mb' }));
 app.use('/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false }));
 app.use('/v1/road', rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false }));
