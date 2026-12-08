@@ -129,6 +129,9 @@ class TripSyncManager(context: Context) {
                         make = vehicle.make,
                         model = vehicle.model,
                         makeModel = makeModel,
+                        registrationNumber = vehicle.registrationNumber,
+                        vehicleType = vehicle.vehicleType,
+                        isPrimary = vehicle.isPrimary,
                     )
                 )
                 if (!response.isSuccessful) throw httpFailure("Vehicle upload failed", response)
