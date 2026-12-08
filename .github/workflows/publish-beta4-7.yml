@@ -169,6 +169,7 @@ jobs:
           - Temporary upload failures can be retried manually using the existing WorkManager queue.
           - Legacy journeys rejected with `gps_fix_timestamp_required` are marked Blocked rather than being retried indefinitely.
           - Trip history and verified reward totals refresh after synchronization completes.
+          - Explicitly serialize the trip classification even when it is ELIGIBLE. This fixes Beta 4.6 requests where the default-valued field could be omitted and the server conservatively stored SUSPICIOUS.
           - XP and reward points remain server-authoritative; retries reuse the same trip ID and do not create client-side awards.
 
           ## Important
