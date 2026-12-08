@@ -21,6 +21,13 @@ import java.util.concurrent.TimeUnit
 
 class NonRetryableTripSyncException(message: String) : IllegalStateException(message)
 
+// API DTO defaults are contract values (for example ELIGIBLE), not omitted
+// data. Keep this converter separate from the compact sensor-sample JSON below.
+internal val tripSyncApiJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
 class TripSyncManager(context: Context) {
     private val db = CrediSafeDb(context.applicationContext)
     private val auth = AuthManager(context.applicationContext)
@@ -61,7 +68,7 @@ class TripSyncManager(context: Context) {
         Retrofit.Builder()
             .baseUrl(BuildConfig.CREDISAFE_API_BASE_URL)
             .client(client)
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .addConverterFactory(tripSyncApiJson.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(CloudApi::class.java)
     }

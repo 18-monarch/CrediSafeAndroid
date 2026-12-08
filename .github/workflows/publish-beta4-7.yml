@@ -1,17 +1,15 @@
-name: Publish Signed CrediSafe Beta 4.6
+name: Publish Signed CrediSafe Beta 4.7
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/publish-beta4-6.yml'
+      - '.github/workflows/publish-beta4-7.yml'
       - 'gradle.properties'
-      - 'backend/src/**'
-      - 'backend/tests/**'
-      - 'backend/package-lock.json'
       - 'app/build.gradle.kts'
       - 'app/src/main/**'
+      - 'app/src/test/**'
       - 'scripts/verify-distribution.py'
       - 'README.md'
       - 'docs/DISTRIBUTION_V2_7.md'
@@ -20,18 +18,18 @@ permissions:
   contents: write
 
 concurrency:
-  group: signed-credisafe-beta-4-6
+  group: signed-credisafe-beta-4-7
   cancel-in-progress: false
 
 jobs:
-  beta4_5:
+  beta4_7:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
-      VERSION: '2.7.0-beta.4.6'
-      CODE: '34'
-      APK: 'CrediSafe-2.7.0-beta.4.6.apk'
-      AAB: 'CrediSafe-2.7.0-beta.4.6.aab'
+      VERSION: '2.7.0-beta.4.7'
+      CODE: '35'
+      APK: 'CrediSafe-2.7.0-beta.4.7.apk'
+      AAB: 'CrediSafe-2.7.0-beta.4.7.aab'
       GH_TOKEN: ${{ github.token }}
 
     steps:
@@ -41,8 +39,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -Fx 'CREDISAFE_VERSION_CODE=34' gradle.properties
-          grep -Fx 'CREDISAFE_VERSION_NAME=2.7.0-beta.4.6' gradle.properties
+          grep -Fx 'CREDISAFE_VERSION_CODE=35' gradle.properties
+          grep -Fx 'CREDISAFE_VERSION_NAME=2.7.0-beta.4.7' gradle.properties
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "::error::The v$VERSION release already exists. Releases are immutable; increment the version instead."
             exit 1
@@ -75,7 +73,7 @@ jobs:
       - name: Install Android 37 SDK and Build Tools
         run: android sdk install --canary platforms/android-37 build-tools/36.0.0
 
-      - name: Distribution and account-bridge preflight
+      - name: Distribution and trip-sync recovery preflight
         run: python3 scripts/verify-distribution.py
 
       - name: Restore original beta signing certificate
@@ -111,12 +109,12 @@ jobs:
           chmod +x gradlew
           ./gradlew clean test assembleRelease bundleRelease
 
-      - name: Verify package metadata and signing continuity with Beta 4.5
+      - name: Verify package metadata and signing continuity with Beta 4.6
         shell: bash
         run: |
           set -euo pipefail
           TOOLS="$ANDROID_HOME/build-tools/36.0.0"
-          mkdir -p release-output reference-beta4-5
+          mkdir -p release-output reference-beta4-6
           cp app/build/outputs/apk/release/app-release.apk "release-output/$APK"
           cp app/build/outputs/bundle/release/app-release.aab "release-output/$AAB"
 
@@ -127,16 +125,16 @@ jobs:
           [[ "$BADGING" == *"versionCode='$CODE'"* ]]
           [[ "$BADGING" == *"versionName='$VERSION'"* ]]
 
-          gh release download v2.7.0-beta.4.5 \
-            --pattern 'CrediSafe-2.7.0-beta.4.5.apk' \
-            --dir reference-beta4-5
+          gh release download v2.7.0-beta.4.6 \
+            --pattern 'CrediSafe-2.7.0-beta.4.6.apk' \
+            --dir reference-beta4-6
 
-          OLD_CERT="$("$TOOLS/apksigner" verify --print-certs reference-beta4-5/CrediSafe-2.7.0-beta.4.5.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+          OLD_CERT="$("$TOOLS/apksigner" verify --print-certs reference-beta4-6/CrediSafe-2.7.0-beta.4.6.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
           NEW_CERT="$("$TOOLS/apksigner" verify --print-certs "release-output/$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
           test -n "$OLD_CERT"
           test -n "$NEW_CERT"
           test "$OLD_CERT" = "$NEW_CERT"
-          echo "Same signing certificate as published Beta 4.5: VERIFIED"
+          echo "Same signing certificate as published Beta 4.6: VERIFIED"
 
       - name: Generate and verify release checksums
         shell: bash
@@ -151,7 +149,7 @@ jobs:
       - name: Upload signed beta artifacts for QA
         uses: actions/upload-artifact@v4
         with:
-          name: CrediSafe-2.7.0-beta.4.6
+          name: CrediSafe-2.7.0-beta.4.7
           path: release-output/*
           retention-days: 30
           if-no-files-found: error
@@ -161,42 +159,39 @@ jobs:
         run: |
           set -euo pipefail
           cat > RELEASE_NOTES.md <<'EOF'
-          # CrediSafe v2.7.0 Beta 4.6 — Android Account Identity & Website Status
+          # CrediSafe v2.7.0 Beta 4.7 — Trip Sync Recovery & Diagnostics
 
-          This is a signed Android testing prerelease built from the unified website-account bridge source.
+          This signed Android testing prerelease builds on Beta 4.6 and preserves the same application ID and signing certificate.
 
-          ## What's included
-          - Server-derived GPS distance and evidence-covered duration from persisted, timestamped GPS fixes.
-          - GPS integrity and temporal-coverage gates before eligibility or XP.
-          - All Beta 4.4 Android trip collection, mobility classification, and server-authoritative XP/reward behaviour.
-          - Server-side website account link API with explicit authenticated account linking.
-          - Additive account-link and vehicle reconciliation schema.
-          - Read-only website access to server-validated Android trips and verified progression.
-          - Android Profile account card showing authenticated identity, canonical account ID, live backend session verification, explicit website-link state, link metadata, installed app version and pending local uploads.
-          - Authenticated Android app check-ins report the actual version name, version code, distribution channel and server timestamp; the website displays the last reported build and check-in time.
-          - Account status is read-only; website linking continues through the existing secure `/app/link` flow. No website password, token or Supabase subject is stored in Android.
-          - Network failures show an unknown/unverified state instead of falsely reporting the website as unlinked.
-          - Website profile and vehicle changes are proxied to the canonical Android API after linking.
+          ## What's new
+          - Trip history now separates local completion from cloud verification with clear Pending, Syncing, Failed, Blocked, Server Confirmed and Server Rejected states.
+          - The last upload error is preserved on the device and shown in journey details instead of being lost.
+          - Temporary upload failures can be retried manually using the existing WorkManager queue.
+          - Legacy journeys rejected with `gps_fix_timestamp_required` are marked Blocked rather than being retried indefinitely.
+          - Trip history and verified reward totals refresh after synchronization completes.
+          - Explicitly serialize the trip classification even when it is ELIGIBLE. This fixes Beta 4.6 requests where the default-valued field could be omitted and the server conservatively stored SUSPICIOUS.
+          - XP and reward points remain server-authoritative; retries reuse the same trip ID and do not create client-side awards.
 
-          ## Important migration requirements
-          - The Neon migrations `20261205000000_web_platform_bridge.sql` and `20261205000100_android_app_status.sql` must be applied before enabling the website bridge and Android version reporting.
-          - Render and Vercel must have the same random 32+ character `CREDISAFE_WEB_LINK_SECRET`.
-          - Vercel must set `CREDISAFE_API_URL` to the deployed Android API origin.
-          - Existing website and Android accounts are not automatically merged by email.
-          - The website keeps Supabase sign-in during this transition; the user must explicitly authenticate the Android account to link it.
-          - Existing trips, XP and reward ledgers are not copied or re-awarded.
-          - Trips recorded on older Beta 4.3 clients must be upgraded and re-recorded with GPS-fix timestamps to qualify under the new scoring contract.
-          - Website-imported vehicles remain unverified until an official registry integration exists.
+          ## Important
+          - A journey recorded without the GPS-fix timestamps required by the server cannot be repaired by retrying; record a new journey on this app version.
+          - Update over Beta 4.6. Do not uninstall the previous app or clear app storage.
+          - Install this signed prerelease only for the CrediSafe testing pilot.
 
-          ## Installation
-          Update over Beta 4.5. Do not uninstall the previous app or clear its storage.
+          ## Verification
+          - Backend typecheck and unit tests
+          - Android unit tests and release APK/AAB build
+          - Distribution preflight
+          - APK package/version checks
+          - Signing certificate continuity against Beta 4.6
+          - SHA-256 checksums for the APK and AAB
           EOF
+
           gh release create "v$VERSION" \
             "release-output/$APK" \
             "release-output/$AAB" \
             release-output/SHA256SUMS.txt \
             --target "$GITHUB_SHA" \
-            --title "CrediSafe v$VERSION — Unified Account Bridge Pilot" \
+            --title "CrediSafe v$VERSION — Trip Sync Recovery" \
             --notes-file RELEASE_NOTES.md \
             --prerelease
 

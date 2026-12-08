@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=34",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.6",
+        "CREDISAFE_VERSION_CODE=35",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.7",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -306,9 +306,38 @@ beta45_workflow = require_text(
     ["VERSION: '2.7.0-beta.4.5'", "CODE: '33'", "Same signing certificate as published Beta 4.4: VERIFIED", "gh release create"],
 )
 
-beta46_workflow = require_text(
-    ".github/workflows/publish-beta4-6.yml",
-    ["VERSION: '2.7.0-beta.4.6'", "CODE: '34'", "Same signing certificate as published Beta 4.5: VERIFIED", "gh release create"],
+beta47_workflow = require_text(
+    ".github/workflows/publish-beta4-7.yml",
+    ["VERSION: '2.7.0-beta.4.7'", "CODE: '35'", "Same signing certificate as published Beta 4.6: VERIFIED", "gh release create"],
+)
+
+sync_manager = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
+    ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount", "encodeDefaults = true", "tripSyncApiJson.asConverterFactory"],
+)
+trip_upload_contract = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
+    ['val tripClassification: String = "ELIGIBLE"'],
+)
+trip_upload_regression_test = require_text(
+    "app/src/test/java/com/credisafe/mobile/TripSyncRequestSerializationTest.kt",
+    ["eligibleClassificationIsAlwaysIncludedInTheUploadPayload", "tripSyncApiJson", "tripClassification", "ELIGIBLE"],
+)
+sync_database = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/Database.kt",
+    ["last_sync_error", "lastSyncError", "DB_VERSION = 10"],
+)
+sync_presentation = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/TripSyncPresentation.kt",
+    ['"SYNC FAILED"', '"SYNC BLOCKED"', '"SYNC PENDING"'],
+)
+sync_presentation_tests = require_text(
+    "app/src/test/java/com/credisafe/mobile/TripSyncPresentationTest.kt",
+    ["failedDoesNotClaimThatARetryIsStillRunning", "legacyCompatibilityFailureIsShownAsBlocked"],
+)
+sync_ui = require_text(
+    "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
+    ["Retry pending sync", "telemetry.syncRevision", "SYNC BLOCKED"],
 )
 
 web_bridge_workflow = require_text(
@@ -367,6 +396,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.6 account identity verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.7 trip sync recovery verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
