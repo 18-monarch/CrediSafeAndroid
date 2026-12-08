@@ -48,8 +48,8 @@ The API accepts up to 2.5 MB of compressed telemetry per trip. Because the Andro
 
 ```text
 Package: com.credisafe.mobile
-Version: 2.7.0-beta.4.5
-Version code: 33
+Version: 2.7.0-beta.4.7
+Version code: 35
 Minimum Android: Android 8.0 / API 26
 Default API: https://credisafeandroid.onrender.com/v1/
 ```
