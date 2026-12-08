@@ -13,7 +13,9 @@ CrediSafe is a native Android telematics beta for recording journeys, rejecting 
 - Keeps overspeed penalties disabled unless a fresh, concrete speed limit is explicitly trusted.
 - Derives reward-bearing distance and evidence-covered duration from persisted GPS fixes on the server.
 - Rejects missing GPS-fix timestamps, impossible GPS jumps, poor timestamp coverage and long evidence gaps before XP awards.
-- Returns server-derived distance/duration so the app replaces provisional local values.\n- Synchronizes vehicle records in both directions through one authenticated API registry, preserving stable IDs and registration metadata.\n- Loads the map style once and updates route overlays independently of the GPS sample cadence.
+- Returns server-derived distance/duration so the app replaces provisional local values.
+- Synchronizes vehicle records in both directions through one authenticated API registry, preserving stable IDs and registration metadata.
+- Loads the map style once and updates route overlays independently of the GPS sample cadence.
 - Keeps server safety/XP results authoritative and ledger writes idempotent.
 
 ## Architecture
