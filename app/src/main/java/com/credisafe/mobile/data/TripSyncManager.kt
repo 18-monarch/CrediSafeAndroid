@@ -114,7 +114,7 @@ class TripSyncManager(context: Context) {
             }
             remoteResponse.body().orEmpty().forEach { vehicle ->
                 val make = vehicle.make.ifBlank { vehicle.makeModel }
-                db.upsertVehicle(userId, vehicle.id, make, vehicle.model)
+                db.upsertVehicle(userId, vehicle.id, make, vehicle.model, vehicle.registrationNumber, vehicle.vehicleType, vehicle.isPrimary, vehicle.verificationStatus)
             }
 
             val localVehicles = db.listVehicles(userId)
