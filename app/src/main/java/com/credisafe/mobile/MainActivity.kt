@@ -1033,7 +1033,7 @@ private fun VehicleSelectionCard(vehicles: List<Vehicle>, selectedId: String?, o
                         ) {
                             Column {
                                 Text(vehicle.make, color = if (selected) Green else White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Text(vehicle.model, color = if (selected) GreenSoft else Muted, fontSize = 10.sp)
+                                Text(vehicle.registrationNumber.ifBlank { vehicle.model }, color = if (selected) GreenSoft else Muted, fontSize = 10.sp)
                             }
                         }
                     }
