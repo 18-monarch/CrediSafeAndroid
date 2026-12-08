@@ -63,9 +63,7 @@ data class TripUploadRequest(
     val telemetryQuality: Double,
     val antiGamingFlags: List<String>,
     val engineVersion: String? = null,
-    // Required: with encodeDefaults=false, a default-valued "ELIGIBLE" is omitted,
-    // and the backend deliberately treats a missing classification as SUSPICIOUS.
-    val tripClassification: String,
+    val tripClassification: String = "ELIGIBLE",
     val eligibilityReason: String? = null,
     val roadZoneType: String = "UNKNOWN",
     val roadName: String? = null,
