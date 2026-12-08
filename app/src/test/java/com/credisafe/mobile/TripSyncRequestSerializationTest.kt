@@ -30,7 +30,7 @@ class TripSyncRequestSerializationTest {
 
         assertTrue(
             "tripClassification must be explicitly present or the backend defaults it to SUSPICIOUS",
-            payload.contains("\\"tripClassification\\":\\"ELIGIBLE\\""),
+            payload.contains("\"tripClassification\":\"ELIGIBLE\""),
         )
     }
 }
