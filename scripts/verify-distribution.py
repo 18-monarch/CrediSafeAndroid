@@ -315,6 +315,14 @@ sync_manager = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
     ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount"],
 )
+trip_upload_contract = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
+    ["val tripClassification: String,"],
+)
+trip_upload_regression_test = require_text(
+    "app/src/test/java/com/credisafe/mobile/TripSyncRequestSerializationTest.kt",
+    ["eligibleClassificationIsAlwaysIncludedInTheUploadPayload", '"tripClassification"', '"ELIGIBLE"'],
+)
 sync_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
     ["last_sync_error", "lastSyncError", "DB_VERSION = 10"],
