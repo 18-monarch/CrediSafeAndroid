@@ -33,9 +33,9 @@ app.use(cors({
   methods: ['GET', 'POST'],
 }));
 app.use(compression());
-// Compressed telemetry is base64-encoded in JSON. The accepted 2.5 MB binary payload
-// expands to about 3.34 MB before metadata, so allow the full contract payload.
-app.use(express.json({ limit: '4mb' }));
+// Compressed telemetry is base64-encoded in JSON. Keep transport limits aligned
+// with telemetryService's 7 MB compressed binary cap (about 9.34 MB base64).
+app.use(express.json({ limit: '10mb' }));
 app.use('/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false }));
 app.use('/v1/road', rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false }));
 
@@ -163,6 +163,26 @@ app.get('/health', async (_req, res) => {
 
 app.use('/v1/internal', rateLimit({ windowMs: 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false }), internalAdminRouter);
 app.use('/v1', v1Router);
+
+
+// Normalize body-parser failures so a large but otherwise valid telemetry request
+// is reported as HTTP 413 instead of an opaque proxy/server failure.
+app.use((error: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (error?.type === 'entity.too.large' || error?.status === 413) {
+    return res.status(413).json({
+      error: {
+        code: 'request_payload_too_large',
+        message: 'Request body exceeds the 10 MB API limit. The journey remains on the phone; update CrediSafe and retry.',
+      },
+    });
+  }
+  if (error instanceof SyntaxError && 'body' in error) {
+    return res.status(400).json({
+      error: { code: 'invalid_json', message: 'Request body must contain valid JSON.' },
+    });
+  }
+  return next(error);
+});
 
 // WebSocket Server
 const wss = new WebSocketServer({ noServer: true });
