@@ -242,6 +242,7 @@ data class VehicleSyncRequest(
     val make: String,
     val model: String,
     val makeModel: String,
+    val registrationNumber: String = "",
     val vehicleType: String = "other",
     val isPrimary: Boolean = false,
 )
