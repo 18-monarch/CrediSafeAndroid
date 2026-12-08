@@ -189,7 +189,16 @@ export async function completeTrip(tripId: string, userId: string) {
 
     if (trip.status === 'VALIDATED' || trip.status === 'REJECTED') {
       const existingLedger = await trx('xp_ledger')
-        .where({ user_id: userId, source_type: 'TRIP', source_id: tripId })
+        .where({ user_id: userId, trip_id: tripId, source_type: 'TRIP' })
+        .orderBy('id', 'desc')
+        .first();
+      const xpTotal = await trx('xp_ledger')
+        .where({ user_id: userId, trip_id: tripId, source_type: 'TRIP' })
+        .select(trx.raw('COALESCE(SUM(COALESCE(delta_xp, points)), 0) AS total'))
+        .first();
+      const rewardTotal = await trx('reward_ledger')
+        .where({ user_id: userId, trip_id: tripId })
+        .select(trx.raw('COALESCE(SUM(points), 0) AS total'))
         .first();
 
       let breakdown: any[] = [];
@@ -198,7 +207,7 @@ export async function completeTrip(tripId: string, userId: string) {
           const meta = typeof existingLedger.decision_metadata === 'string'
             ? JSON.parse(existingLedger.decision_metadata)
             : existingLedger.decision_metadata;
-          breakdown = meta.breakdown || [];
+          breakdown = Array.isArray(meta.breakdown) ? meta.breakdown : [];
         } catch {
           breakdown = [];
         }
@@ -209,8 +218,8 @@ export async function completeTrip(tripId: string, userId: string) {
         status: trip.status === 'VALIDATED' ? 'CONFIRMED' : 'INELIGIBLE',
         tripId,
         rulesetVersion: trip.engine_version || XP_RULESET_V1.version,
-        authoritativeXp: safeNumber(trip.xp),
-        authoritativePoints: safeNumber(trip.reward_points),
+        authoritativeXp: safeNumber(xpTotal?.total),
+        authoritativePoints: safeNumber(rewardTotal?.total),
         authoritativeSafetyScore: safeNumber(trip.safety_score),
         authoritativeDistanceM: safeNumber(trip.distance_m),
         authoritativeDurationMs: safeNumber(trip.duration_ms),
@@ -327,8 +336,6 @@ export async function completeTrip(tripId: string, userId: string) {
       distance_m: gpsMetrics.distanceM,
       duration_ms: gpsMetrics.durationMs,
       status: finalStatus,
-      xp: decision.confirmedXp,
-      reward_points: decision.rewardPoints,
       safety_score: decision.serverSafetyScore,
       eligibility_reason: decision.reason || null,
       engine_version: safetyRulesetVersion,

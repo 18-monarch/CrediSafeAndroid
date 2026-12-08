@@ -1,6 +1,7 @@
 package com.credisafe.mobile.data
 
 import android.content.Context
+import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.credisafe.mobile.domain.XpItem
@@ -10,7 +11,15 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 
-data class Vehicle(val id: String, val make: String, val model: String)
+data class Vehicle(
+    val id: String,
+    val make: String,
+    val model: String,
+    val registrationNumber: String? = null,
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+    val verificationStatus: String = "UNVERIFIED",
+)
 
 data class VerifiedProgress(
     val totalXp: Int = 0,
@@ -91,6 +100,13 @@ class CrediSafeDb(context: Context) :
         }
         if (oldVersion < 10) {
             safeAdd(db, "trips", "last_sync_error", "TEXT")
+        }
+        if (oldVersion < 11) {
+            safeAdd(db, "vehicles", "registration_number", "TEXT")
+            safeAdd(db, "vehicles", "vehicle_type", "TEXT NOT NULL DEFAULT 'other'")
+            safeAdd(db, "vehicles", "is_primary", "INTEGER NOT NULL DEFAULT 0")
+            safeAdd(db, "vehicles", "verification_status", "TEXT NOT NULL DEFAULT 'UNVERIFIED'")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_vehicles_user_primary_local ON vehicles(user_id, is_primary)")
         }
         addTripIntelligenceIndexes(db)
     }
@@ -199,7 +215,7 @@ class CrediSafeDb(context: Context) :
             "CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT, email TEXT, total_xp INTEGER DEFAULT 0, total_points INTEGER DEFAULT 0)"
         )
         db.execSQL(
-            "CREATE TABLE IF NOT EXISTS vehicles(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, make TEXT, model TEXT, FOREIGN KEY(user_id) REFERENCES users(id))"
+            "CREATE TABLE IF NOT EXISTS vehicles(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, make TEXT, model TEXT, registration_number TEXT, vehicle_type TEXT NOT NULL DEFAULT 'other', is_primary INTEGER NOT NULL DEFAULT 0, verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED', FOREIGN KEY(user_id) REFERENCES users(id))"
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS xp_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id TEXT, category TEXT, points INTEGER, reason TEXT, engine_version TEXT, created_at INTEGER)"
@@ -213,6 +229,7 @@ class CrediSafeDb(context: Context) :
     }
 
     private fun addTripIntelligenceIndexes(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_vehicles_user_primary_local ON vehicles(user_id, is_primary)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_trips_classification ON trips(trip_classification)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_trips_discard_after ON trips(discard_after_ms)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_trips_mobility ON trips(mobility_mode)")
@@ -681,19 +698,50 @@ class CrediSafeDb(context: Context) :
 
     fun listVehicles(userId: String): List<Vehicle> {
         val out = mutableListOf<Vehicle>()
-        readableDatabase.query("vehicles", null, "user_id=?", arrayOf(userId), null, null, "make ASC").use { c ->
+        readableDatabase.query(
+            "vehicles", null, "user_id=?", arrayOf(userId), null, null,
+            "is_primary DESC, make ASC, model ASC",
+        ).use { c ->
             while (c.moveToNext()) {
                 out += Vehicle(
-                    c.getString(c.getColumnIndexOrThrow("id")),
-                    c.getString(c.getColumnIndexOrThrow("make")),
-                    c.getString(c.getColumnIndexOrThrow("model"))
+                    id = c.getString(c.getColumnIndexOrThrow("id")),
+                    make = c.getString(c.getColumnIndexOrThrow("make")) ?: "",
+                    model = c.getString(c.getColumnIndexOrThrow("model")) ?: "",
+                    registrationNumber = c.getString(c.getColumnIndexOrThrow("registration_number")),
+                    vehicleType = c.getString(c.getColumnIndexOrThrow("vehicle_type")) ?: "other",
+                    isPrimary = c.getInt(c.getColumnIndexOrThrow("is_primary")) == 1,
+                    verificationStatus = c.getString(c.getColumnIndexOrThrow("verification_status")) ?: "UNVERIFIED",
                 )
             }
         }
         return out
     }
 
-    fun insertVehicle(userId: String, make: String, model: String) {
+    fun insertVehicle(
+        userId: String,
+        make: String,
+        model: String,
+        registrationNumber: String?,
+        vehicleType: String,
+        isPrimary: Boolean = true,
+    ): Vehicle {
+        val vehicle = Vehicle(
+            id = UUID.randomUUID().toString(),
+            make = make.trim(),
+            model = model.trim(),
+            registrationNumber = registrationNumber?.trim()?.uppercase()?.ifBlank { null },
+            vehicleType = vehicleType,
+            isPrimary = isPrimary,
+            verificationStatus = "UNVERIFIED",
+        )
+        upsertVehicle(userId, vehicle)
+        return vehicle
+    }
+
+    /** Insert or refresh a canonical Neon vehicle without replacing another user's row. */
+    fun upsertVehicle(userId: String, vehicle: Vehicle) {
+        require(userId.isNotBlank()) { "A signed-in user is required to save a vehicle." }
+        require(vehicle.id.isNotBlank()) { "A canonical vehicle ID is required." }
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -701,10 +749,38 @@ class CrediSafeDb(context: Context) :
                 "INSERT OR IGNORE INTO users(id, total_xp, total_points) VALUES(?,0,0)",
                 arrayOf(userId),
             )
-            db.execSQL(
-                "INSERT INTO vehicles(id, user_id, make, model) VALUES(?,?,?,?)",
-                arrayOf(UUID.randomUUID().toString(), userId, make, model),
-            )
+
+            val existingOwner = db.query(
+                "vehicles", arrayOf("user_id"), "id=?", arrayOf(vehicle.id),
+                null, null, null,
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+            require(existingOwner == null || existingOwner == userId) {
+                "This vehicle ID is already associated with another account."
+            }
+
+            if (vehicle.isPrimary) {
+                db.execSQL(
+                    "UPDATE vehicles SET is_primary=0 WHERE user_id=? AND id<>?",
+                    arrayOf(userId, vehicle.id),
+                )
+            }
+
+            val values = ContentValues().apply {
+                put("user_id", userId)
+                put("make", vehicle.make)
+                put("model", vehicle.model)
+                put("registration_number", vehicle.registrationNumber)
+                put("vehicle_type", vehicle.vehicleType)
+                put("is_primary", if (vehicle.isPrimary) 1 else 0)
+                put("verification_status", vehicle.verificationStatus)
+            }
+            val updated = db.update("vehicles", values, "id=? AND user_id=?", arrayOf(vehicle.id, userId))
+            if (updated == 0) {
+                values.put("id", vehicle.id)
+                db.insertOrThrow("vehicles", null, values)
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -872,6 +948,6 @@ class CrediSafeDb(context: Context) :
 
     companion object {
         private const val DB_NAME = "credisafe.db"
-        private const val DB_VERSION = 10
+        private const val DB_VERSION = 11
     }
 }

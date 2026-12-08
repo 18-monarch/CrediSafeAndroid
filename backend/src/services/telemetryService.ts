@@ -14,18 +14,26 @@ export interface TelemetryUploadRequest {
   data: string;
 }
 
-const MAX_COMPRESSED_BYTES = 2_500_000;
-const MAX_UNCOMPRESSED_BYTES = 25_000_000;
-const MAX_SAMPLES = 250_000;
+export const MAX_COMPRESSED_BYTES = 7_000_000;
+export const MAX_UNCOMPRESSED_BYTES = 50_000_000;
+export const MAX_SAMPLES = 250_000;
 
-function invalid(message: string): never {
-  throw new Error(`Invalid telemetry: ${message}`);
+export class TelemetryUploadError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = 'TelemetryUploadError';
+  }
 }
 
-export async function processTelemetry(userId: string, req: TelemetryUploadRequest) {
-  const trip = await db('trips').where({ id: req.tripId, user_id: userId }).first();
-  if (!trip) throw new Error('Trip not found or unauthorized');
+function invalid(message: string): never {
+  throw new TelemetryUploadError(`Invalid telemetry: ${message}`, 422, 'invalid_telemetry');
+}
 
+export function decodeAndValidateTelemetry(req: TelemetryUploadRequest) {
   if (!Number.isInteger(req.sampleCount) || req.sampleCount < 1 || req.sampleCount > MAX_SAMPLES) {
     invalid('sampleCount is outside the accepted range');
   }
@@ -34,10 +42,18 @@ export async function processTelemetry(userId: string, req: TelemetryUploadReque
   }
   if (!/^[a-f0-9]{64}$/i.test(req.sha256 || '')) invalid('sha256 is malformed');
   if (typeof req.data !== 'string' || req.data.length === 0) invalid('data is required');
+  if (!Number.isFinite(req.firstTimestamp) || !Number.isFinite(req.lastTimestamp) || req.lastTimestamp < req.firstTimestamp) {
+    invalid('declared timestamp range is invalid');
+  }
 
   const compressedBuffer = Buffer.from(req.data, 'base64');
-  if (compressedBuffer.length === 0 || compressedBuffer.length > MAX_COMPRESSED_BYTES) {
-    invalid('compressed payload is too large');
+  if (compressedBuffer.length === 0) invalid('data is not valid base64 GZIP');
+  if (compressedBuffer.length > MAX_COMPRESSED_BYTES) {
+    throw new TelemetryUploadError(
+      'Compressed telemetry exceeds the 7 MB upload limit. Keep the original journey and retry with a supported app build.',
+      413,
+      'telemetry_payload_too_large',
+    );
   }
 
   let rawJson: string;
@@ -46,7 +62,11 @@ export async function processTelemetry(userId: string, req: TelemetryUploadReque
       maxOutputLength: MAX_UNCOMPRESSED_BYTES,
     }).toString('utf-8');
   } catch {
-    invalid('GZIP payload is corrupt or expands beyond the safety limit');
+    throw new TelemetryUploadError(
+      'GZIP telemetry is corrupt or expands beyond the 50 MB safety limit.',
+      422,
+      'invalid_telemetry_compression',
+    );
   }
 
   const actualHash = crypto.createHash('sha256').update(rawJson).digest('hex');
@@ -78,9 +98,18 @@ export async function processTelemetry(userId: string, req: TelemetryUploadReque
   }
   const first = Number(samples[0]?.timestampMs);
   const last = Number(samples.at(-1)?.timestampMs);
-  if (Math.abs(first - Number(req.firstTimestamp)) > 1_000 || Math.abs(last - Number(req.lastTimestamp)) > 1_000) {
+  if (Math.abs(first - req.firstTimestamp) > 1_000 || Math.abs(last - req.lastTimestamp) > 1_000) {
     invalid('declared timestamp range does not match the payload');
   }
+
+  return { compressedBuffer, actualHash };
+}
+
+export async function processTelemetry(userId: string, req: TelemetryUploadRequest) {
+  const trip = await db('trips').where({ id: req.tripId, user_id: userId }).first();
+  if (!trip) throw new TelemetryUploadError('Trip not found or unauthorized', 404, 'trip_not_found');
+
+  const { compressedBuffer, actualHash } = decodeAndValidateTelemetry(req);
 
   await db('telemetry_assets').insert({
     trip_id: req.tripId,

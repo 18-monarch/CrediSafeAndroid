@@ -6,6 +6,7 @@ import com.credisafe.mobile.data.api.CloudApi
 import com.credisafe.mobile.data.api.EventUpload
 import com.credisafe.mobile.data.api.TelemetryUploadRequest
 import com.credisafe.mobile.data.api.TripUploadRequest
+import com.credisafe.mobile.data.api.VehicleSyncRequest
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -13,6 +14,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Authenticator
 import okhttp3.OkHttpClient
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import retrofit2.Response
@@ -100,6 +103,67 @@ class TripSyncManager(context: Context) {
             response.isSuccessful && response.body()?.status == "ok"
         } catch (_: Exception) {
             false
+        }
+    }
+
+    suspend fun syncVehicles(): Result<Int> = withContext(Dispatchers.IO) {
+        val userId = auth.getUserId()
+            ?: return@withContext Result.failure(IllegalStateException("Sign in to synchronize vehicles."))
+        if (!auth.hasSessionMaterial()) {
+            return@withContext Result.failure(IllegalStateException("Sign in again to synchronize your vehicles."))
+        }
+
+        runCatching {
+            val token = auth.getValidAccessToken()
+                ?: throw IllegalStateException("Your Android session needs to be refreshed. Sign in again.")
+            val authorization = "Bearer $token"
+
+            // Neon is canonical once an account is connected. Upload only local
+            // IDs not already present, then pull the complete canonical list.
+            val initialResponse = api.listVehicles(authorization)
+            if (!initialResponse.isSuccessful) {
+                throw httpFailure("Vehicle list download failed", initialResponse)
+            }
+            val knownIds = initialResponse.body().orEmpty().mapTo(mutableSetOf()) { it.id }
+
+            for (local in db.listVehicles(userId).filterNot { it.id in knownIds }) {
+                val request = VehicleSyncRequest(
+                    id = local.id,
+                    make = local.make,
+                    model = local.model,
+                    makeModel = listOf(local.make, local.model)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" "),
+                    registrationNumber = local.registrationNumber,
+                    vehicleType = local.vehicleType,
+                    isPrimary = local.isPrimary,
+                )
+                val response = api.upsertVehicle(authorization, request)
+                if (!response.isSuccessful || response.body()?.success != true) {
+                    throw httpFailure("Vehicle upload failed", response)
+                }
+            }
+
+            val latestResponse = api.listVehicles(authorization)
+            if (!latestResponse.isSuccessful) {
+                throw httpFailure("Vehicle refresh failed", latestResponse)
+            }
+            val canonical = latestResponse.body().orEmpty()
+            canonical.forEach { remote ->
+                db.upsertVehicle(
+                    userId,
+                    Vehicle(
+                        id = remote.id,
+                        make = remote.make,
+                        model = remote.model,
+                        registrationNumber = remote.registrationNumber,
+                        vehicleType = remote.vehicleType,
+                        isPrimary = remote.isPrimary,
+                        verificationStatus = remote.verificationStatus,
+                    ),
+                )
+            }
+            canonical.size
         }
     }
 

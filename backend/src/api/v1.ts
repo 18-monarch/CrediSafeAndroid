@@ -9,6 +9,7 @@ import { issueRoadLimitProof } from '../services/roadLimitProof.js';
 import webPlatformRouter from './webPlatform.js';
 import { buildAccountStatusPayload } from '../services/accountStatusService.js';
 import { normalizeAndroidAppStatus } from '../services/androidAppStatus.js';
+import { normalizeAndroidVehicle } from '../services/vehicleService.js';
 
 import { getLiveTrips, updateLiveTrip } from '../sync/liveStore.js';
 
@@ -162,6 +163,117 @@ router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
   }
 });
 
+// Canonical vehicle list shared by Android and the linked website.
+router.get('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const rows = await db('vehicles')
+      .where({ user_id: req.userId! })
+      .orderBy('is_primary', 'desc')
+      .orderBy('created_at', 'asc');
+    res.set('Cache-Control', 'private, no-store');
+    return res.json(rows.map((row: any) => {
+      const combined = String(row.make_model ?? [row.make, row.model].filter(Boolean).join(' ')).trim();
+      const fallbackParts = combined.split(/\s+/, 2);
+      const make = String(row.make ?? fallbackParts[0] ?? '');
+      const model = String(row.model ?? combined.slice(make.length).trim());
+      return {
+        // Website-imported rows use their stable external vehicle UUID as the
+        // cross-client identity; Android-created rows use their Neon row UUID.
+        id: row.external_vehicle_id ?? row.id,
+        make,
+        model,
+        makeModel: combined,
+        registrationNumber: row.registration_number ?? null,
+        vehicleType: row.vehicle_type ?? 'other',
+        isPrimary: Boolean(row.is_primary),
+        verificationStatus: row.verification_status ?? 'UNVERIFIED',
+        createdAt: row.created_at,
+      };
+    }));
+  } catch {
+    return res.status(503).json({
+      error: { code: 'vehicles_unavailable', message: 'Vehicle records are temporarily unavailable.' },
+    });
+  }
+});
+
+router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
+  const vehicle = normalizeAndroidVehicle(req.body);
+  if (!vehicle) {
+    return res.status(422).json({
+      error: { code: 'invalid_vehicle', message: 'Enter valid vehicle details and a valid vehicle ID.' },
+    });
+  }
+
+  try {
+    const saved = await db.transaction(async trx => {
+      // Serialize primary-vehicle updates across Android and website writes.
+      await trx('users').where({ id: req.userId! }).forUpdate().first();
+      const byRowId = await trx('vehicles').where({ id: vehicle.id }).forUpdate().first();
+      const byExternalId = await trx('vehicles')
+        .where({ user_id: req.userId!, external_vehicle_id: vehicle.id })
+        .forUpdate()
+        .first();
+      if (byRowId && byRowId.user_id !== req.userId) {
+        const error: any = new Error('This vehicle ID belongs to a different account.');
+        error.status = 409;
+        throw error;
+      }
+      const existing = byRowId ?? byExternalId;
+
+      if (vehicle.isPrimary) {
+        await trx('vehicles')
+          .where({ user_id: req.userId })
+          .whereNot({ id: vehicle.id })
+          .update({ is_primary: false });
+      }
+
+      const values = {
+        user_id: req.userId!,
+        external_vehicle_id: vehicle.id,
+        make: vehicle.make,
+        model: vehicle.model,
+        make_model: vehicle.makeModel,
+        registration_number: vehicle.registrationNumber,
+        vehicle_type: vehicle.vehicleType,
+        is_primary: vehicle.isPrimary,
+        // Mobile can add/update its own details but cannot self-verify ownership.
+        verification_status: existing?.verification_status === 'VERIFIED' ? 'VERIFIED' : 'UNVERIFIED',
+        source_platform: 'ANDROID',
+      };
+
+      if (existing) {
+        await trx('vehicles').where({ id: existing.id, user_id: req.userId! }).update(values);
+      } else {
+        await trx('vehicles').insert({ id: vehicle.id, ...values });
+      }
+
+      return {
+        id: vehicle.id,
+        make: vehicle.make,
+        model: vehicle.model,
+        makeModel: vehicle.makeModel,
+        registrationNumber: vehicle.registrationNumber,
+        vehicleType: vehicle.vehicleType,
+        isPrimary: vehicle.isPrimary,
+        verificationStatus: values.verification_status,
+      };
+    });
+
+    res.set('Cache-Control', 'private, no-store');
+    return res.status(200).json({ success: true, vehicle: saved });
+  } catch (error: any) {
+    if (error?.status === 409 || error?.code === '23505') {
+      return res.status(409).json({
+        error: { code: 'vehicle_conflict', message: 'This vehicle conflicts with a record already associated with an account.' },
+      });
+    }
+    return res.status(503).json({
+      error: { code: 'vehicle_save_unavailable', message: 'Vehicle details could not be saved. Please retry.' },
+    });
+  }
+});
+
 // 2. Trips
 router.post('/trips', authMiddleware, async (req: AuthRequest, res) => {
   try {
@@ -204,7 +316,9 @@ router.post('/trips/:tripId/telemetry', authMiddleware, async (req: AuthRequest,
     const result = await telemetryService.processTelemetry(req.userId!, req.body);
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const status = Number.isInteger(err?.status) && err.status >= 400 && err.status <= 499 ? err.status : 500;
+    const code = typeof err?.code === 'string' ? err.code : status === 413 ? 'telemetry_payload_too_large' : 'server_error';
+    res.status(status).json({ error: { code, message: err.message || 'Telemetry upload failed.' } });
   }
 });
 

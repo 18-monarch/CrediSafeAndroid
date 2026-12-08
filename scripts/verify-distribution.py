@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=35",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.7",
+        "CREDISAFE_VERSION_CODE=36",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.8",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -311,9 +311,50 @@ beta47_workflow = require_text(
     ["VERSION: '2.7.0-beta.4.7'", "CODE: '35'", "Same signing certificate as published Beta 4.6: VERIFIED", "gh release create"],
 )
 
+beta48_workflow = require_text(
+    ".github/workflows/publish-beta4-8.yml",
+    ["VERSION: '2.7.0-beta.4.8'", "CODE: '36'", "Same signing certificate as published Beta 4.7: VERIFIED", "gh release create"],
+)
+
 sync_manager = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
-    ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount", "encodeDefaults = true", "tripSyncApiJson.asConverterFactory"],
+    ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount", "encodeDefaults = true", "tripSyncApiJson.asConverterFactory", "syncVehicles", "api.listVehicles", "api.upsertVehicle"],
+)
+
+vehicle_contract = require_text(
+    "backend/src/api/v1.ts",
+    ["router.get('/vehicles'", "router.post('/vehicles'", "normalizeAndroidVehicle"],
+)
+vehicle_local_store = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/Database.kt",
+    ["DB_VERSION = 11", "registration_number", "verification_status", "fun upsertVehicle"],
+)
+vehicle_models = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
+    ["VehicleSyncRequest", "CanonicalVehicleDto", '@GET("vehicles")', '@POST("vehicles")'],
+)
+map_recovery = require_text(
+    "app/src/main/java/com/credisafe/mobile/OpenMobilityMap.kt",
+    ["styleLoadRequested", "styleLoaded", "addOnDidFailLoadingMapListener", "LifecycleEventObserver"],
+)
+trip_finalize = require_text(
+    "backend/src/services/tripService.ts",
+    ["authoritativeXp: safeNumber(xpTotal?.total)", "authoritativePoints: safeNumber(rewardTotal?.total)"],
+)
+trip_update_start = trip_finalize.find("await trx('trips').where({ id: tripId }).update({")
+trip_update_end = trip_finalize.find("await trx('trip_metrics')", trip_update_start)
+trip_update_block = trip_finalize[trip_update_start:trip_update_end] if trip_update_start >= 0 and trip_update_end > trip_update_start else ""
+if not trip_update_block:
+    failures.append("Trip finalization update block could not be located for schema verification.")
+elif "xp: decision.confirmedXp" in trip_update_block or "reward_points: decision.rewardPoints" in trip_update_block:
+    failures.append("Trip finalization still attempts to write ledger values into trips columns.")
+telemetry_limits = require_text(
+    "backend/src/services/telemetryService.ts",
+    ["MAX_COMPRESSED_BYTES = 7_000_000", "MAX_UNCOMPRESSED_BYTES = 50_000_000", "telemetry_payload_too_large"],
+)
+api_body_limit = require_text(
+    "backend/src/server.ts",
+    ["express.json({ limit: '10mb' })", "request_payload_too_large"],
 )
 trip_upload_contract = require_text(
     "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
@@ -325,7 +366,7 @@ trip_upload_regression_test = require_text(
 )
 sync_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
-    ["last_sync_error", "lastSyncError", "DB_VERSION = 10"],
+    ["last_sync_error", "lastSyncError", "DB_VERSION = 11"],
 )
 sync_presentation = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncPresentation.kt",
@@ -396,6 +437,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.7 trip sync recovery verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.8 trip sync, vehicle sync and map verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
