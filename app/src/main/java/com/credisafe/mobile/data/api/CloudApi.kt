@@ -163,6 +163,36 @@ data class RoadContextRequest(
 )
 
 @Serializable
+data class VehicleSyncRequest(
+    val id: String,
+    val make: String,
+    val model: String,
+    val makeModel: String,
+    val registrationNumber: String? = null,
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+)
+
+@Serializable
+data class CanonicalVehicleDto(
+    val id: String,
+    val make: String,
+    val model: String,
+    val makeModel: String = "",
+    val registrationNumber: String? = null,
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+    val verificationStatus: String = "UNVERIFIED",
+    val createdAt: String? = null,
+)
+
+@Serializable
+data class VehicleSyncResponse(
+    val success: Boolean,
+    val vehicle: CanonicalVehicleDto,
+)
+
+@Serializable
 data class SyncAckRequest(val tripIds: List<String>)
 
 @Serializable
@@ -277,6 +307,15 @@ interface CloudApi {
 
     @POST("auth/logout")
     suspend fun revokeSession(@Body request: RefreshSessionRequest): Response<UploadResponse>
+
+    @GET("vehicles")
+    suspend fun listVehicles(@Header("Authorization") authorization: String): Response<List<CanonicalVehicleDto>>
+
+    @POST("vehicles")
+    suspend fun upsertVehicle(
+        @Header("Authorization") authorization: String,
+        @Body request: VehicleSyncRequest,
+    ): Response<VehicleSyncResponse>
 
     @POST("trips")
     suspend fun createTrip(@Body request: TripUploadRequest): Response<UploadResponse>
