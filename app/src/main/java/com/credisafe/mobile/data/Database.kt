@@ -693,6 +693,29 @@ class CrediSafeDb(context: Context) :
         return out
     }
 
+    fun upsertVehicle(userId: String, id: String, make: String, model: String) {
+        if (userId.isBlank() || id.isBlank()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                "INSERT OR IGNORE INTO users(id, total_xp, total_points) VALUES(?,0,0)",
+                arrayOf(userId),
+            )
+            db.execSQL(
+                """
+                INSERT INTO vehicles(id, user_id, make, model) VALUES(?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET make=excluded.make, model=excluded.model
+                WHERE vehicles.user_id=excluded.user_id
+                """.trimIndent(),
+                arrayOf(id, userId, make, model),
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun insertVehicle(userId: String, make: String, model: String) {
         val db = writableDatabase
         db.beginTransaction()
