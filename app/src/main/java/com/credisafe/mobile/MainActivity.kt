@@ -883,8 +883,12 @@ private fun DriveScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: 
     var selectedVehicleId by remember { mutableStateOf(auth.getSelectedVehicleId()) }
     var vehicles by remember { mutableStateOf(emptyList<Vehicle>()) }
 
-    LaunchedEffect(Unit) {
-        vehicles = db.listVehicles(auth.getUserId() ?: "")
+    LaunchedEffect(auth.getUserId()) {
+        val userId = auth.getUserId().orEmpty()
+        if (userId.isNotBlank()) {
+            runCatching { TripSyncManager(context).syncVehicles(userId).getOrThrow() }
+        }
+        vehicles = db.listVehicles(userId)
         if (selectedVehicleId == null && vehicles.isNotEmpty()) {
             selectedVehicleId = vehicles.first().id
             auth.setSelectedVehicleId(selectedVehicleId)
@@ -905,7 +909,7 @@ private fun DriveScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: 
             }
         }
 
-        if (telemetry.active && telemetry.route.isNotEmpty()) {
+        if (telemetry.active) {
             Card(shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth().height(200.dp)) {
                 OpenMobilityMap(
                     route = telemetry.route,
