@@ -313,15 +313,15 @@ beta47_workflow = require_text(
 
 sync_manager = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
-    ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount"],
+    ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount", "encodeDefaults = true", "tripSyncApiJson.asConverterFactory"],
 )
 trip_upload_contract = require_text(
     "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
-    ["val tripClassification: String,"],
+    ['val tripClassification: String = "ELIGIBLE"'],
 )
 trip_upload_regression_test = require_text(
     "app/src/test/java/com/credisafe/mobile/TripSyncRequestSerializationTest.kt",
-    ["eligibleClassificationIsAlwaysIncludedInTheUploadPayload", "tripClassification", "ELIGIBLE"],
+    ["eligibleClassificationIsAlwaysIncludedInTheUploadPayload", "tripSyncApiJson", "tripClassification", "ELIGIBLE"],
 )
 sync_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
