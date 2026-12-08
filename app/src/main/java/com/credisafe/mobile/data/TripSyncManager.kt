@@ -103,6 +103,43 @@ class TripSyncManager(context: Context) {
         }
     }
 
+    suspend fun syncVehicles(userId: String): Result<Int> {
+        if (userId.isBlank() || !auth.hasSessionMaterial()) {
+            return Result.failure(IllegalStateException("Sign in to synchronize vehicles."))
+        }
+        return try {
+            val remoteResponse = api.listVehicles()
+            if (!remoteResponse.isSuccessful) {
+                throw httpFailure("Vehicle list download failed", remoteResponse)
+            }
+            remoteResponse.body().orEmpty().forEach { vehicle ->
+                val make = vehicle.make.ifBlank { vehicle.makeModel }
+                db.upsertVehicle(userId, vehicle.id, make, vehicle.model)
+            }
+
+            val localVehicles = db.listVehicles(userId)
+            var synced = 0
+            for (vehicle in localVehicles) {
+                val makeModel = listOf(vehicle.make, vehicle.model)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                val response = api.upsertVehicle(
+                    VehicleSyncRequest(
+                        id = vehicle.id,
+                        make = vehicle.make,
+                        model = vehicle.model,
+                        makeModel = makeModel,
+                    )
+                )
+                if (!response.isSuccessful) throw httpFailure("Vehicle upload failed", response)
+                synced++
+            }
+            Result.success(synced)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
     suspend fun syncPendingTrips(): Result<Int> {
         val userId = auth.getUserId()
             ?: return Result.failure(IllegalStateException("Sign in to sync recorded journeys."))
