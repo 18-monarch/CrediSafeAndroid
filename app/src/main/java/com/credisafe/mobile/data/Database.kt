@@ -89,6 +89,9 @@ class CrediSafeDb(context: Context) :
         if (oldVersion < 9) {
             safeAdd(db, "sensor_samples", "location_timestamp_ms", "INTEGER")
         }
+        if (oldVersion < 10) {
+            safeAdd(db, "trips", "last_sync_error", "TEXT")
+        }
         addTripIntelligenceIndexes(db)
     }
 
@@ -117,6 +120,7 @@ class CrediSafeDb(context: Context) :
                 engine_version TEXT,
                 sync_status TEXT NOT NULL DEFAULT 'PENDING',
                 last_sync_at INTEGER,
+                last_sync_error TEXT,
                 user_id TEXT,
                 vehicle_id TEXT,
                 trip_classification TEXT NOT NULL DEFAULT 'ELIGIBLE',
@@ -439,10 +443,16 @@ class CrediSafeDb(context: Context) :
         )
     }
 
-    fun updateSyncStatus(tripId: String, status: String) {
+    fun updateSyncStatus(tripId: String, status: String, errorMessage: String? = null) {
+        val safeError = errorMessage
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(400)
+            ?.takeIf { it.isNotBlank() }
+
         writableDatabase.execSQL(
-            "UPDATE trips SET sync_status=?, last_sync_at=? WHERE id=?",
-            arrayOf<Any?>(status, System.currentTimeMillis(), tripId)
+            "UPDATE trips SET sync_status=?, last_sync_at=?, last_sync_error=? WHERE id=?",
+            arrayOf<Any?>(status, System.currentTimeMillis(), safeError, tripId)
         )
     }
 
@@ -482,7 +492,7 @@ class CrediSafeDb(context: Context) :
                 xp=?, reward_points=?, safety_score=?,
                 status=?, eligibility_reason=?, xp_breakdown_json=?,
                 distance_m=COALESCE(?, distance_m), duration_ms=COALESCE(?, duration_ms),
-                sync_status='SYNCED', last_sync_at=?
+                sync_status='SYNCED', last_sync_at=?, last_sync_error=NULL
             WHERE id=?
             """.trimIndent(),
             arrayOf<Any?>(xp, points, safetyScore?.coerceIn(0, 100), status, eligibilityReason, breakdownJson, distanceM, durationMs, System.currentTimeMillis(), tripId),
@@ -538,6 +548,7 @@ class CrediSafeDb(context: Context) :
             mobilityReason = getStringOrNull(c, "mobility_reason"),
             roadMatchRatio = getDoubleOrNull(c, "road_match_ratio") ?: 0.0,
             syncStatus = getStringOrNull(c, "sync_status") ?: "PENDING",
+            lastSyncError = getStringOrNull(c, "last_sync_error"),
         )
     }
 
@@ -861,6 +872,6 @@ class CrediSafeDb(context: Context) :
 
     companion object {
         private const val DB_NAME = "credisafe.db"
-        private const val DB_VERSION = 9
+        private const val DB_VERSION = 10
     }
 }

@@ -122,6 +122,7 @@ data class TripRecord(
     val mobilityReason: String? = null,
     val roadMatchRatio: Double = 0.0,
     val syncStatus: String = "PENDING",
+    val lastSyncError: String? = null,
 ) {
     val isAuthoritative: Boolean get() = syncStatus == "SYNCED" && status == "VALIDATED"
 }
