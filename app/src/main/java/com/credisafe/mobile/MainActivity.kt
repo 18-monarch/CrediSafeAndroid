@@ -1172,6 +1172,12 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, 
     LaunchedEffect(trip.id, userId) {
         events = db.listEvents(trip.id, userId)
     }
+    LaunchedEffect(trip.syncStatus) {
+        // Allow another manual attempt after a queued retry actually starts.
+        if (trip.syncStatus != "PENDING" && trip.syncStatus != "FAILED") {
+            retryQueued = false
+        }
+    }
 
     val (statusLabel, statusColor) = when {
         trip.status == "INTERRUPTED" -> "INTERRUPTED · NO REWARD" to Warning
