@@ -205,6 +205,8 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
 
   try {
     const saved = await db.transaction(async trx => {
+      // Serialize primary-vehicle updates across Android and website writes.
+      await trx('users').where({ id: req.userId! }).forUpdate().first();
       const existing = await trx('vehicles').where({ id: vehicle.id }).forUpdate().first();
       if (existing && existing.user_id !== req.userId) {
         const error: any = new Error('This vehicle ID belongs to a different account.');
@@ -233,11 +235,10 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
         source_platform: 'ANDROID',
       };
 
-      if (existing) {
-        await trx('vehicles').where({ id: vehicle.id, user_id: req.userId! }).update(values);
-      } else {
-        await trx('vehicles').insert({ id: vehicle.id, ...values });
-      }
+      await trx('vehicles')
+        .insert({ id: vehicle.id, ...values })
+        .onConflict('id')
+        .merge(values);
 
       return {
         id: vehicle.id,
