@@ -177,7 +177,9 @@ router.get('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
       const make = String(row.make ?? fallbackParts[0] ?? '');
       const model = String(row.model ?? combined.slice(make.length).trim());
       return {
-        id: row.id,
+        // Website-imported rows use their stable external vehicle UUID as the
+        // cross-client identity; Android-created rows use their Neon row UUID.
+        id: row.external_vehicle_id ?? row.id,
         make,
         model,
         makeModel: combined,
@@ -207,12 +209,17 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
     const saved = await db.transaction(async trx => {
       // Serialize primary-vehicle updates across Android and website writes.
       await trx('users').where({ id: req.userId! }).forUpdate().first();
-      const existing = await trx('vehicles').where({ id: vehicle.id }).forUpdate().first();
-      if (existing && existing.user_id !== req.userId) {
+      const byRowId = await trx('vehicles').where({ id: vehicle.id }).forUpdate().first();
+      const byExternalId = await trx('vehicles')
+        .where({ user_id: req.userId!, external_vehicle_id: vehicle.id })
+        .forUpdate()
+        .first();
+      if (byRowId && byRowId.user_id !== req.userId) {
         const error: any = new Error('This vehicle ID belongs to a different account.');
         error.status = 409;
         throw error;
       }
+      const existing = byRowId ?? byExternalId;
 
       if (vehicle.isPrimary) {
         await trx('vehicles')
@@ -235,10 +242,11 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
         source_platform: 'ANDROID',
       };
 
-      await trx('vehicles')
-        .insert({ id: vehicle.id, ...values })
-        .onConflict('id')
-        .merge(values);
+      if (existing) {
+        await trx('vehicles').where({ id: existing.id, user_id: req.userId! }).update(values);
+      } else {
+        await trx('vehicles').insert({ id: vehicle.id, ...values });
+      }
 
       return {
         id: vehicle.id,
