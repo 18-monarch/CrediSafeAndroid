@@ -6,6 +6,7 @@ import com.credisafe.mobile.data.api.CloudApi
 import com.credisafe.mobile.data.api.EventUpload
 import com.credisafe.mobile.data.api.TelemetryUploadRequest
 import com.credisafe.mobile.data.api.TripUploadRequest
+import com.credisafe.mobile.data.api.VehicleSyncRequest
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -100,6 +101,46 @@ class TripSyncManager(context: Context) {
             response.isSuccessful && response.body()?.status == "ok"
         } catch (_: Exception) {
             false
+        }
+    }
+
+    suspend fun syncVehicles(userId: String): Result<Int> {
+        if (userId.isBlank() || !auth.hasSessionMaterial()) {
+            return Result.failure(IllegalStateException("Sign in to synchronize vehicles."))
+        }
+        return try {
+            val remoteResponse = api.listVehicles()
+            if (!remoteResponse.isSuccessful) {
+                throw httpFailure("Vehicle list download failed", remoteResponse)
+            }
+            remoteResponse.body().orEmpty().forEach { vehicle ->
+                val make = vehicle.make.ifBlank { vehicle.makeModel }
+                db.upsertVehicle(userId, vehicle.id, make, vehicle.model, vehicle.registrationNumber, vehicle.vehicleType, vehicle.isPrimary, vehicle.verificationStatus)
+            }
+
+            val localVehicles = db.listVehicles(userId)
+            var synced = 0
+            for (vehicle in localVehicles) {
+                val makeModel = listOf(vehicle.make, vehicle.model)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                val response = api.upsertVehicle(
+                    VehicleSyncRequest(
+                        id = vehicle.id,
+                        make = vehicle.make,
+                        model = vehicle.model,
+                        makeModel = makeModel,
+                        registrationNumber = vehicle.registrationNumber,
+                        vehicleType = vehicle.vehicleType,
+                        isPrimary = vehicle.isPrimary,
+                    )
+                )
+                if (!response.isSuccessful) throw httpFailure("Vehicle upload failed", response)
+                synced++
+            }
+            Result.success(synced)
+        } catch (error: Exception) {
+            Result.failure(error)
         }
     }
 

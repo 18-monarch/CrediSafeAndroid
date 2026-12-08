@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=35",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.7",
+        "CREDISAFE_VERSION_CODE=36",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.8",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -307,8 +307,8 @@ beta45_workflow = require_text(
 )
 
 beta47_workflow = require_text(
-    ".github/workflows/publish-beta4-7.yml",
-    ["VERSION: '2.7.0-beta.4.7'", "CODE: '35'", "Same signing certificate as published Beta 4.6: VERIFIED", "gh release create"],
+    ".github/workflows/publish-beta4-8.yml",
+    ["VERSION: '2.7.0-beta.4.8'", "CODE: '36'", "Same signing certificate as published Beta 4.7: VERIFIED", "gh release create"],
 )
 
 sync_manager = require_text(
@@ -325,7 +325,7 @@ trip_upload_regression_test = require_text(
 )
 sync_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
-    ["last_sync_error", "lastSyncError", "DB_VERSION = 10"],
+    ["last_sync_error", "lastSyncError", "DB_VERSION = 11"],
 )
 sync_presentation = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncPresentation.kt",
@@ -338,6 +338,22 @@ sync_presentation_tests = require_text(
 sync_ui = require_text(
     "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
     ["Retry pending sync", "telemetry.syncRevision", "SYNC BLOCKED"],
+)
+platform_integrity = require_text(
+    "backend/src/api/v1.ts",
+    ["router.get('/vehicles',", "router.post('/vehicles',", "vehicle_owner_conflict"],
+)
+map_integrity = require_text(
+    "app/src/main/java/com/credisafe/mobile/OpenMobilityMap.kt",
+    ["styleRequested", "styleReady", "renderCrediSafeRoute"],
+)
+telemetry_limits = require_text(
+    "backend/src/services/telemetryService.ts",
+    ["MAX_COMPRESSED_BYTES = 10_000_000", "MAX_UNCOMPRESSED_BYTES = 50_000_000"],
+)
+transport_limits = require_text(
+    "backend/src/server.ts",
+    ["limit: '16mb'", "telemetry_payload_too_large"],
 )
 
 web_bridge_workflow = require_text(
@@ -396,6 +412,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.7 trip sync recovery verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.8 platform integrity verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")

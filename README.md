@@ -1,4 +1,4 @@
-# CrediSafe Android v2.7 — Open Mobility Beta 4.7
+# CrediSafe Android v2.7 — Open Mobility Beta 4.8
 
 CrediSafe is a native Android telematics beta for recording journeys, rejecting non-driving activity, estimating driving safety, and synchronizing server-authoritative XP.
 
@@ -14,6 +14,8 @@ CrediSafe is a native Android telematics beta for recording journeys, rejecting 
 - Derives reward-bearing distance and evidence-covered duration from persisted GPS fixes on the server.
 - Rejects missing GPS-fix timestamps, impossible GPS jumps, poor timestamp coverage and long evidence gaps before XP awards.
 - Returns server-derived distance/duration so the app replaces provisional local values.
+- Synchronizes vehicle records in both directions through one authenticated API registry, preserving stable IDs and registration metadata.
+- Loads the map style once and updates route overlays independently of the GPS sample cadence.
 - Keeps server safety/XP results authoritative and ledger writes idempotent.
 
 ## Architecture
@@ -42,14 +44,14 @@ CrediSafe follows one rule: **the phone collects the evidence, the backend owns 
 3. **The website is a read-only presentation of verified results.** A linked website account reads the Android API endpoint `/v1/web/me`. That endpoint returns only server-validated trips and account totals from the backend ledgers. The website does not create driving awards from browser GPS. When a valid linked session is present, backend errors are surfaced instead of falling back to browser-generated progress.
 4. **Local and cloud states stay distinct.** A locally recorded or pending trip is a preview, not a verified journey. The Android app updates its local cache only after it receives the server's authoritative completion response. The website shows a trip only after the backend records it as `VALIDATED`.
 
-The API accepts up to 2.5 MB of compressed telemetry per trip. Because the Android client sends that binary payload as base64 inside JSON, the Express JSON parser is configured at 4 MB so the transport layer can accept the entire documented payload plus metadata.
+The API accepts up to 10 MB of compressed telemetry per trip and limits decompressed JSON to 50 MB. Base64 transport expands the compressed payload, so Express accepts up to 16 MB of JSON. Oversized requests receive a stable 413 error; the original journey remains stored locally for retry.
 
 ## Android identity
 
 ```text
 Package: com.credisafe.mobile
-Version: 2.7.0-beta.4.7
-Version code: 35
+Version: 2.7.0-beta.4.8
+Version code: 36
 Minimum Android: Android 8.0 / API 26
 Default API: https://credisafeandroid.onrender.com/v1/
 ```

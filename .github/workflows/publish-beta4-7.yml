@@ -2,18 +2,6 @@ name: Publish Signed CrediSafe Beta 4.7
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/publish-beta4-7.yml'
-      - 'gradle.properties'
-      - 'app/build.gradle.kts'
-      - 'app/src/main/**'
-      - 'app/src/test/**'
-      - 'scripts/verify-distribution.py'
-      - 'README.md'
-      - 'docs/DISTRIBUTION_V2_7.md'
-
 permissions:
   contents: write
 

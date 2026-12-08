@@ -14,8 +14,8 @@ export interface TelemetryUploadRequest {
   data: string;
 }
 
-const MAX_COMPRESSED_BYTES = 2_500_000;
-const MAX_UNCOMPRESSED_BYTES = 25_000_000;
+const MAX_COMPRESSED_BYTES = 10_000_000;
+const MAX_UNCOMPRESSED_BYTES = 50_000_000;
 const MAX_SAMPLES = 250_000;
 
 function invalid(message: string): never {
