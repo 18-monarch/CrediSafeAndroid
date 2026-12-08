@@ -188,20 +188,18 @@ export async function completeTrip(tripId: string, userId: string) {
     const userLevelInfo = calculateLevelFromTotalXp(userTotalXp);
 
     if (trip.status === 'VALIDATED' || trip.status === 'REJECTED') {
-      const [existingLedger, xpTotal, rewardTotal] = await Promise.all([
-        trx('xp_ledger')
-          .where({ user_id: userId, trip_id: tripId, source_type: 'TRIP' })
-          .orderBy('id', 'desc')
-          .first(),
-        trx('xp_ledger')
-          .where({ user_id: userId, trip_id: tripId, source_type: 'TRIP' })
-          .sum({ total: trx.raw('COALESCE(delta_xp, points)') })
-          .first(),
-        trx('reward_ledger')
-          .where({ user_id: userId, trip_id: tripId })
-          .sum({ total: 'points' })
-          .first(),
-      ]);
+      const existingLedger = await trx('xp_ledger')
+        .where({ user_id: userId, trip_id: tripId, source_type: 'TRIP' })
+        .orderBy('id', 'desc')
+        .first();
+      const xpTotal = await trx('xp_ledger')
+        .where({ user_id: userId, trip_id: tripId, source_type: 'TRIP' })
+        .select(trx.raw('COALESCE(SUM(COALESCE(delta_xp, points)), 0) AS total'))
+        .first();
+      const rewardTotal = await trx('reward_ledger')
+        .where({ user_id: userId, trip_id: tripId })
+        .select(trx.raw('COALESCE(SUM(points), 0) AS total'))
+        .first();
 
       let breakdown: any[] = [];
       if (existingLedger?.decision_metadata) {
