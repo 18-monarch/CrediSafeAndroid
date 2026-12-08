@@ -307,7 +307,7 @@ beta45_workflow = require_text(
 )
 
 beta47_workflow = require_text(
-    ".github/workflows/publish-beta4-7.yml",
+    ".github/workflows/publish-beta4-8.yml",
     ["VERSION: '2.7.0-beta.4.8'", "CODE: '36'", "Same signing certificate as published Beta 4.7: VERIFIED", "gh release create"],
 )
 
@@ -341,7 +341,7 @@ sync_ui = require_text(
 )
 platform_integrity = require_text(
     "backend/src/api/v1.ts",
-    ["router.get('/vehicles')", "router.post('/vehicles')", "vehicle_owner_conflict"],
+    ["router.get('/vehicles',", "router.post('/vehicles',", "vehicle_owner_conflict"],
 )
 map_integrity = require_text(
     "app/src/main/java/com/credisafe/mobile/OpenMobilityMap.kt",
