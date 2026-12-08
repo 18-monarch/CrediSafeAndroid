@@ -65,6 +65,7 @@ import com.credisafe.mobile.data.CrediSafeDb
 import com.credisafe.mobile.data.DrivingEvent
 import com.credisafe.mobile.data.TripRecord
 import com.credisafe.mobile.data.Vehicle
+import com.credisafe.mobile.data.tripSyncLabel
 import com.credisafe.mobile.domain.CompatibilityChecker
 import com.credisafe.mobile.domain.CompatibilityState
 import com.credisafe.mobile.domain.IssueLevel
@@ -1047,7 +1048,7 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: St
     var selectedTrip by remember { mutableStateOf<TripRecord?>(null) }
     var subTab by remember { mutableIntStateOf(0) } // 0: History, 1: Leaderboard
 
-    LaunchedEffect(telemetry.active, userId) {
+    LaunchedEffect(telemetry.active, telemetry.syncRevision, userId) {
         trips = userId?.let(db::listTrips).orEmpty()
     }
     LaunchedEffect(userId) {
@@ -1117,8 +1118,11 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: St
         ExportDialog(db, userId) { showExport = false }
     }
 
-    if (selectedTrip != null && userId != null) {
-        TripDetailDialog(selectedTrip!!, db, userId) { selectedTrip = null }
+    val currentSelectedTrip = selectedTrip?.let { selected ->
+        trips.firstOrNull { it.id == selected.id } ?: selected
+    }
+    if (currentSelectedTrip != null && userId != null) {
+        TripDetailDialog(currentSelectedTrip, db, userId) { selectedTrip = null }
     }
 }
 
@@ -1161,7 +1165,9 @@ private fun LeaderboardScreen() {
 
 @Composable
 private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    var retryQueued by remember(trip.id) { mutableStateOf(false) }
     var events by remember { mutableStateOf<List<DrivingEvent>>(emptyList()) }
     LaunchedEffect(trip.id, userId) {
         events = db.listEvents(trip.id, userId)
@@ -1172,7 +1178,9 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, 
         trip.status == "REJECTED" -> "INELIGIBLE" to Error
         trip.isAuthoritative && trip.status == "VALIDATED" -> "SERVER CONFIRMED" to Green
         trip.syncStatus == "SYNCING" -> "SYNCING VERIFICATION" to Warning
-        trip.syncStatus == "FAILED" -> "SYNC FAILED (RETRYING)" to Warning
+        trip.syncStatus == "BLOCKED" -> "SYNC BLOCKED" to Error
+        trip.syncStatus == "FAILED" -> "SYNC FAILED" to Error
+        trip.syncStatus == "PENDING" -> "SYNC PENDING" to Gold
         else -> "ESTIMATED PREVIEW" to Gold
     }
 
@@ -1231,6 +1239,50 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, 
                         Text(trip.eligibilityReason!!, color = if (trip.status == "REJECTED") Error else Muted, fontSize = 11.sp, lineHeight = 16.sp)
                     }
                 }
+                if (trip.syncStatus in setOf("PENDING", "FAILED", "BLOCKED")) {
+                    Spacer(Modifier.height(12.dp))
+                    DiagnosticSection(
+                        if (trip.syncStatus == "BLOCKED") "Journey needs a newer app version"
+                        else "Cloud sync status"
+                    ) {
+                        val fallbackMessage = when (trip.syncStatus) {
+                            "PENDING" -> "This journey is saved on this device and is waiting to upload."
+                            "BLOCKED" -> "This journey cannot be verified with its recorded GPS data. A retry will not repair missing GPS-fix timestamps."
+                            else -> "The last upload attempt failed. Check the reason below, then retry when ready."
+                        }
+                        Text(
+                            trip.lastSyncError ?: fallbackMessage,
+                            color = if (trip.syncStatus == "PENDING") Muted else Error,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                        if (trip.syncStatus == "PENDING" || trip.syncStatus == "FAILED") {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Retrying will process this journey and any other pending journeys on this account.",
+                                color = Muted,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    SyncWorker.enqueue(context)
+                                    retryQueued = true
+                                },
+                                enabled = !retryQueued,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Green,
+                                    contentColor = Night,
+                                ),
+                            ) {
+                                Icon(Icons.Default.Refresh, null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (retryQueued) "Retry queued" else "Retry pending sync")
+                            }
+                        }
+                    }
+                }
                 if (events.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     Text("Safety Events", color = White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1274,7 +1326,7 @@ private fun RewardsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: 
     val db = remember { CrediSafeDb(context) }
     var verifiedProgress by remember { mutableStateOf(com.credisafe.mobile.data.VerifiedProgress()) }
 
-    LaunchedEffect(telemetry.active, userId) {
+    LaunchedEffect(telemetry.active, telemetry.syncRevision, userId) {
         verifiedProgress = userId?.let(db::getVerifiedProgress)
             ?: com.credisafe.mobile.data.VerifiedProgress()
     }
@@ -1841,10 +1893,14 @@ private fun TripRow(trip: TripRecord, onClick: () -> Unit) {
                             fontSize = 9.sp,
                         )
                         Spacer(Modifier.width(6.dp))
-                        val statusText = if (trip.isAuthoritative) "SERVER CONFIRMED" else trip.syncStatus
+                        val statusText = when {
+                            trip.isAuthoritative -> "SERVER CONFIRMED"
+                            trip.status == "REJECTED" && trip.syncStatus == "SYNCED" -> "SERVER REJECTED"
+                            else -> tripSyncLabel(trip.syncStatus)
+                        }
                         val syncColor = when (trip.syncStatus) {
-                            "SYNCED" -> Green
-                            "FAILED" -> Error
+                            "SYNCED" -> if (trip.status == "REJECTED") Error else Green
+                            "FAILED", "BLOCKED" -> Error
                             "SYNCING" -> Warning
                             else -> Muted
                         }
