@@ -2,7 +2,7 @@ package com.credisafe.mobile
 
 import com.credisafe.mobile.data.api.TripUploadRequest
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import com.credisafe.mobile.data.tripSyncApiJson
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,10 +24,9 @@ class TripSyncRequestSerializationTest {
             events = emptyList(),
         )
 
-        // Match the production Retrofit converter configuration: defaults are
-        // not globally encoded, so the required contract field must serialize
-        // even when it equals the old model's former default.
-        val payload = Json { ignoreUnknownKeys = true }.encodeToString(request)
+        // Match the production Retrofit converter. API contract defaults are
+        // explicit, while the separate sensor-sample serializer stays compact.
+        val payload = tripSyncApiJson.encodeToString(request)
 
         assertTrue(
             "tripClassification must be explicitly present or the backend defaults it to SUSPICIOUS",
