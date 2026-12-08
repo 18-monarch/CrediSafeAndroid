@@ -35,7 +35,7 @@ app.use(cors({
 app.use(compression());
 // Compressed telemetry is base64-encoded in JSON. The accepted 2.5 MB binary payload
 // expands to about 3.34 MB before metadata, so allow the full contract payload.
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '16mb' }));
 app.use('/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false }));
 app.use('/v1/road', rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false }));
 
@@ -72,6 +72,8 @@ app.get('/health', async (_req, res) => {
           ('trips', 'ended_at'),
           ('trips', 'distance_m'),
           ('trips', 'duration_ms'),
+          ('trips', 'xp'),
+          ('trips', 'reward_points'),
           ('trips', 'safety_score'),
           ('trips', 'engine_version'),
           ('trips', 'mobility_mode'),
@@ -163,6 +165,20 @@ app.get('/health', async (_req, res) => {
 
 app.use('/v1/internal', rateLimit({ windowMs: 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false }), internalAdminRouter);
 app.use('/v1', v1Router);
+
+ // Normalize oversized JSON bodies (including base64-encoded telemetry) into
+ // a stable API error instead of Express's default HTML 413 response.
+app.use((error: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (error?.type === 'entity.too.large' || error?.status === 413) {
+    return res.status(413).json({
+      error: {
+        code: 'telemetry_payload_too_large',
+        message: 'This journey evidence upload exceeds the server limit. Update CrediSafe and retry; the local journey remains saved.',
+      },
+    });
+  }
+  return next(error);
+});
 
 // WebSocket Server
 const wss = new WebSocketServer({ noServer: true });
