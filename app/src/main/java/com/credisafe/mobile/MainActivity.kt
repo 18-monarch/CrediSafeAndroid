@@ -62,6 +62,7 @@ import com.credisafe.mobile.data.AuthManager
 import com.credisafe.mobile.data.validateLoginInput
 import com.credisafe.mobile.data.validateRegistrationInput
 import com.credisafe.mobile.data.CrediSafeDb
+import com.credisafe.mobile.data.TripSyncManager
 import com.credisafe.mobile.data.DrivingEvent
 import com.credisafe.mobile.data.TripRecord
 import com.credisafe.mobile.data.Vehicle
