@@ -201,7 +201,7 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
   }
   try {
     const existing = await db('vehicles').where({ id }).first();
-    if (existing && existing.user_id !== req.userId) {
+    if (existing && existing.user_id !== req.userId!) {
       return res.status(409).json({ error: { code: 'vehicle_owner_conflict', message: 'This vehicle belongs to another account.' } });
     }
     const values: any = {
@@ -217,7 +217,7 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
       await db('vehicles').where({ id, user_id: req.userId! }).update(values);
     } else {
       if (isPrimary) await db('vehicles').where({ user_id: req.userId }).update({ is_primary: false });
-      await db('vehicles').insert({ id, user_id: req.userId, verification_status: 'UNVERIFIED', ...values });
+      await db('vehicles').insert({ id, user_id: req.userId!, verification_status: 'UNVERIFIED', ...values });
     }
     const saved = await db('vehicles').where({ id, user_id: req.userId }).first();
     res.set('Cache-Control', 'private, no-store');
