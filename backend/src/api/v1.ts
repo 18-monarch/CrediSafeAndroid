@@ -204,7 +204,9 @@ router.post('/trips/:tripId/telemetry', authMiddleware, async (req: AuthRequest,
     const result = await telemetryService.processTelemetry(req.userId!, req.body);
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const status = Number.isInteger(err?.status) && err.status >= 400 && err.status <= 499 ? err.status : 500;
+    const code = typeof err?.code === 'string' ? err.code : status === 413 ? 'telemetry_payload_too_large' : 'server_error';
+    res.status(status).json({ error: { code, message: err.message || 'Telemetry upload failed.' } });
   }
 });
 
