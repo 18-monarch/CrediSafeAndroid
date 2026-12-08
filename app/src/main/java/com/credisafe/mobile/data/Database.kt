@@ -451,7 +451,7 @@ class CrediSafeDb(context: Context) :
             ?.takeIf { it.isNotBlank() }
 
         writableDatabase.execSQL(
-            "UPDATE trips SET sync_status=?, last_sync_at=?, last_sync_error=? WHERE id=?",
+            "UPDATE trips SET sync_status=?, last_sync_at=?, last_sync_error=COALESCE(?, last_sync_error) WHERE id=?",
             arrayOf<Any?>(status, System.currentTimeMillis(), safeError, tripId)
         )
     }
