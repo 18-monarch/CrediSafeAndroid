@@ -373,6 +373,31 @@ router.post('/trips/:tripId/complete', authMiddleware, async (req: AuthRequest, 
   }
 });
 
+router.post('/trips/:tripId/reverify', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const tripId = req.params.tripId as string;
+    if (!tripId) return res.status(400).json({ error: { code: 'invalid_trip_id', message: 'tripId is required.' } });
+    const result = await tripService.reverifyRejectedTrip(tripId, req.userId!);
+    return res.json(result);
+  } catch (error: any) {
+    const status = Number.isInteger(error?.status) ? error.status : 500;
+    if (status >= 500) {
+      console.error('[trips/reverify] failed', {
+        name: error instanceof Error ? error.name : typeof error,
+        code: typeof error?.code === 'string' ? error.code : undefined,
+        table: typeof error?.table === 'string' ? error.table : undefined,
+        constraint: typeof error?.constraint === 'string' ? error.constraint : undefined,
+      });
+    }
+    return res.status(status).json({
+      error: {
+        code: status === 409 ? 'trip_reverification_conflict' : status === 404 ? 'trip_not_found' : 'trip_reverification_failed',
+        message: status >= 500 ? 'The journey could not be rechecked right now. No reward ledger was changed.' : error.message,
+      },
+    });
+  }
+});
+
 router.get('/trips/:tripId', authMiddleware, async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
