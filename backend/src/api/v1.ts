@@ -169,8 +169,9 @@ router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
 // these records; verification remains server-owned and user-entered data is UNVERIFIED.
 function vehicleResponse(row: any) {
   const makeModel = String(row.make_model ?? '').trim();
-  const make = String(row.make ?? '').trim() || makeModel.split(/\\s+/, 2)[0] || 'Vehicle';
-  const model = String(row.model ?? '').trim() || (makeModel && makeModel !== make ? makeModel : '');
+  const modelParts = makeModel.split(/\\s+/).filter(Boolean);
+  const make = String(row.make ?? '').trim() || modelParts.shift() || 'Vehicle';
+  const model = String(row.model ?? '').trim() || (!row.make && modelParts.length ? modelParts.join(' ') : makeModel && makeModel !== make ? makeModel : '');
   return {
     id: String(row.id),
     make,
