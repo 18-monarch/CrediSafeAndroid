@@ -1,10 +1,6 @@
 name: Publish Signed Beta 4.1 Road Limits Hotfix
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/publish-beta4-1.yml'
   workflow_dispatch:
 
 permissions:

@@ -1,10 +1,6 @@
 name: Publish Signed Beta 4.2 Authentication Reliability Hotfix
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/publish-beta4-2.yml'
   workflow_dispatch:
 
 permissions:

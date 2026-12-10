@@ -1,10 +1,6 @@
 name: Publish Verified Android Beta 3 APK
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/publish-beta3-release.yml"
   workflow_dispatch:
 
 permissions:

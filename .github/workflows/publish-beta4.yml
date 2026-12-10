@@ -1,10 +1,6 @@
 name: Publish Signed Beta 4 Pilot APK
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/publish-beta4.yml'
   workflow_dispatch:
 
 permissions:
