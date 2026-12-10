@@ -915,13 +915,17 @@ private fun DriveScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: 
             }
         }
 
-        if (telemetry.active && telemetry.route.isNotEmpty()) {
-            Card(shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth().height(200.dp)) {
-                OpenMobilityMap(
-                    route = telemetry.route,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+        var mapStatus by remember { mutableStateOf("Loading map…") }
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = Surface1),
+            modifier = Modifier.fillMaxWidth().height(220.dp),
+        ) {
+            OpenMobilityMap(
+                route = telemetry.route,
+                modifier = Modifier.fillMaxSize(),
+                onMapState = { mapStatus = it },
+            )
         }
 
         Card(shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth()) {
