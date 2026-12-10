@@ -10,7 +10,14 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 
-data class Vehicle(val id: String, val make: String, val model: String)
+data class Vehicle(
+    val id: String,
+    val make: String,
+    val model: String,
+    val registrationNumber: String? = null,
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+)
 
 data class VerifiedProgress(
     val totalXp: Int = 0,
@@ -91,6 +98,11 @@ class CrediSafeDb(context: Context) :
         }
         if (oldVersion < 10) {
             safeAdd(db, "trips", "last_sync_error", "TEXT")
+        }
+        if (oldVersion < 11) {
+            safeAdd(db, "vehicles", "registration_number", "TEXT")
+            safeAdd(db, "vehicles", "vehicle_type", "TEXT NOT NULL DEFAULT 'other'")
+            safeAdd(db, "vehicles", "is_primary", "INTEGER NOT NULL DEFAULT 0")
         }
         addTripIntelligenceIndexes(db)
     }
@@ -199,7 +211,7 @@ class CrediSafeDb(context: Context) :
             "CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT, email TEXT, total_xp INTEGER DEFAULT 0, total_points INTEGER DEFAULT 0)"
         )
         db.execSQL(
-            "CREATE TABLE IF NOT EXISTS vehicles(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, make TEXT, model TEXT, FOREIGN KEY(user_id) REFERENCES users(id))"
+            "CREATE TABLE IF NOT EXISTS vehicles(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, make TEXT, model TEXT, registration_number TEXT, vehicle_type TEXT NOT NULL DEFAULT 'other', is_primary INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(user_id) REFERENCES users(id))"
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS xp_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id TEXT, category TEXT, points INTEGER, reason TEXT, engine_version TEXT, created_at INTEGER)"
@@ -680,35 +692,81 @@ class CrediSafeDb(context: Context) :
     }
 
     fun listVehicles(userId: String): List<Vehicle> {
+        if (userId.isBlank()) return emptyList()
         val out = mutableListOf<Vehicle>()
-        readableDatabase.query("vehicles", null, "user_id=?", arrayOf(userId), null, null, "make ASC").use { c ->
+        readableDatabase.query(
+            "vehicles", null, "user_id=?", arrayOf(userId), null, null, "is_primary DESC, make ASC"
+        ).use { c ->
             while (c.moveToNext()) {
                 out += Vehicle(
                     c.getString(c.getColumnIndexOrThrow("id")),
-                    c.getString(c.getColumnIndexOrThrow("make")),
-                    c.getString(c.getColumnIndexOrThrow("model"))
+                    c.getString(c.getColumnIndexOrThrow("make")) ?: "",
+                    c.getString(c.getColumnIndexOrThrow("model")) ?: "",
+                    getStringOrNull(c, "registration_number"),
+                    getStringOrNull(c, "vehicle_type") ?: "other",
+                    c.getInt(c.getColumnIndexOrThrow("is_primary")) == 1,
                 )
             }
         }
         return out
     }
 
-    fun insertVehicle(userId: String, make: String, model: String) {
-        val db = writableDatabase
-        db.beginTransaction()
+    fun upsertVehicles(userId: String, vehicles: List<Vehicle>) {
+        if (userId.isBlank() || vehicles.isEmpty()) return
+        val database = writableDatabase
+        database.beginTransaction()
         try {
-            db.execSQL(
+            database.execSQL(
                 "INSERT OR IGNORE INTO users(id, total_xp, total_points) VALUES(?,0,0)",
                 arrayOf(userId),
             )
-            db.execSQL(
-                "INSERT INTO vehicles(id, user_id, make, model) VALUES(?,?,?,?)",
-                arrayOf(UUID.randomUUID().toString(), userId, make, model),
-            )
-            db.setTransactionSuccessful()
+            vehicles.forEach { vehicle ->
+                val existingOwner = database.rawQuery(
+                    "SELECT user_id FROM vehicles WHERE id=? LIMIT 1",
+                    arrayOf(vehicle.id),
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                if (existingOwner != null && existingOwner != userId) return@forEach
+                if (vehicle.isPrimary) {
+                    database.execSQL(
+                        "UPDATE vehicles SET is_primary=0 WHERE user_id=? AND id<>?",
+                        arrayOf(userId, vehicle.id),
+                    )
+                }
+                val values = android.content.ContentValues().apply {
+                    put("id", vehicle.id)
+                    put("user_id", userId)
+                    put("make", vehicle.make)
+                    put("model", vehicle.model)
+                    put("registration_number", vehicle.registrationNumber)
+                    put("vehicle_type", vehicle.vehicleType)
+                    put("is_primary", if (vehicle.isPrimary) 1 else 0)
+                }
+                database.insertWithOnConflict("vehicles", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            database.setTransactionSuccessful()
         } finally {
-            db.endTransaction()
+            database.endTransaction()
         }
+    }
+
+    fun insertVehicle(
+        userId: String,
+        make: String,
+        model: String,
+        registrationNumber: String? = null,
+        vehicleType: String = "other",
+        isPrimary: Boolean = false,
+    ): Vehicle {
+        val vehicle = Vehicle(
+            id = UUID.randomUUID().toString(),
+            make = make.trim(),
+            model = model.trim(),
+            registrationNumber = registrationNumber?.trim()?.uppercase()?.ifBlank { null },
+            vehicleType = vehicleType,
+            isPrimary = isPrimary,
+        )
+        upsertVehicles(userId, listOf(vehicle))
+        return vehicle
     }
 
     fun tripCountOnLocalDate(userId: String, epochMs: Long): Int {
@@ -872,6 +930,6 @@ class CrediSafeDb(context: Context) :
 
     companion object {
         private const val DB_NAME = "credisafe.db"
-        private const val DB_VERSION = 10
+        private const val DB_VERSION = 11
     }
 }
