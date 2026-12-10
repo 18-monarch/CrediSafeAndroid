@@ -205,6 +205,13 @@ export async function processTelemetryChunk(userId: string, request: TelemetryCh
       .first();
     if (!trip) throw new TelemetryChunkError(404, 'trip_not_found', 'Journey not found.');
 
+    // Clean abandoned partial uploads only when a new manifest starts.
+    if (decoded.index === 0) {
+      await trx('telemetry_upload_chunks')
+        .where('created_at', '<', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000))
+        .del();
+    }
+
     const savedAsset = await trx('telemetry_assets').where({ trip_id: request.tripId }).first();
     if (savedAsset) {
       return {
@@ -248,6 +255,13 @@ export async function processTelemetryChunk(userId: string, request: TelemetryCh
       .where({ trip_id: request.tripId })
       .orderBy('chunk_index');
     const receivedChunks = rows.length;
+    const totalCompressedBytes = rows.reduce(
+      (total: number, row: any) => total + Buffer.from(row.payload_bytes).length,
+      0,
+    );
+    if (totalCompressedBytes > 10_000_000) {
+      throw new TelemetryChunkError(422, 'telemetry_upload_too_large', 'The complete compressed telemetry upload exceeds the storage limit.');
+    }
     if (receivedChunks < decoded.count) {
       return {
         success: true,
