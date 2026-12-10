@@ -1,4 +1,4 @@
-# CrediSafe Android v2.7 — Open Mobility Beta 4.8
+# CrediSafe Android v2.7 — Open Mobility Beta 4.9
 
 CrediSafe is a native Android telematics beta for recording journeys, rejecting non-driving activity, estimating driving safety, and synchronizing server-authoritative XP.
 
@@ -12,7 +12,7 @@ CrediSafe is a native Android telematics beta for recording journeys, rejecting 
 - Strengthens JWT validation, rate limiting, HTTP headers, CORS, and live-dashboard access.
 - Keeps overspeed penalties disabled unless a fresh, concrete speed limit is explicitly trusted.
 - Derives reward-bearing distance and evidence-covered duration from persisted GPS fixes on the server.
-- Rejects missing GPS-fix timestamps, impossible GPS jumps, poor timestamp coverage and long evidence gaps before XP awards.
+- Rejects missing GPS-fix timestamps, impossible jumps, low aggregate GPS coverage and prolonged GPS outages before XP awards; short intermittent gaps are excluded from rewarded segments but do not automatically invalidate a well-covered route.
 - Returns server-derived distance/duration so the app replaces provisional local values.
 - Keeps server safety/XP results authoritative and ledger writes idempotent.
 
@@ -42,14 +42,14 @@ CrediSafe follows one rule: **the phone collects the evidence, the backend owns 
 3. **The website is a read-only presentation of verified results.** A linked website account reads the Android API endpoint `/v1/web/me`. That endpoint returns only server-validated trips and account totals from the backend ledgers. The website does not create driving awards from browser GPS. When a valid linked session is present, backend errors are surfaced instead of falling back to browser-generated progress.
 4. **Local and cloud states stay distinct.** A locally recorded or pending trip is a preview, not a verified journey. The Android app updates its local cache only after it receives the server's authoritative completion response. The website shows a trip only after the backend records it as `VALIDATED`.
 
-Beta 4.8 uploads GPS and sensor evidence as bounded GZIP/Base64 chunks of 1,000 samples with an SHA-256 checksum per chunk. Each request stays below the 4 MB Express JSON limit. The API stores chunks idempotently by trip ID and index, verifies the complete chronological sample stream, then atomically assembles the existing authoritative telemetry asset. Limits are 1.5 MB compressed/2 MB decoded per chunk and 25 MB decoded per complete trip; incomplete or corrupt uploads cannot be finalized.
+Beta 4.9 uploads GPS and sensor evidence as bounded GZIP/Base64 chunks of 1,000 samples with an SHA-256 checksum per chunk. Each request stays below the 4 MB Express JSON limit. The API stores chunks idempotently by trip ID and index, verifies the complete chronological sample stream, then atomically assembles the existing authoritative telemetry asset. Limits are 1.5 MB compressed/2 MB decoded per chunk and 25 MB decoded per complete trip; incomplete or corrupt uploads cannot be finalized.
 
 ## Android identity
 
 ```text
 Package: com.credisafe.mobile
-Version: 2.7.0-beta.4.8
-Version code: 36
+Version: 2.7.0-beta.4.9
+Version code: 37
 Minimum Android: Android 8.0 / API 26
 Default API: https://credisafeandroid.onrender.com/v1/
 ```
