@@ -56,7 +56,7 @@ export function decodeTelemetryV2(asset: {
 }): TelemetrySampleV2[] {
   if (!asset?.payload_bytes) throw new Error('Verified telemetry upload required before trip completion');
   const buffer = Buffer.from(asset.payload_bytes);
-  if (!buffer.length || buffer.length > 2_500_000) {
+  if (!buffer.length || buffer.length > 10_000_000) {
     throw new Error('Telemetry payload is missing or too large');
   }
   let samples: unknown;
