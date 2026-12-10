@@ -6,7 +6,7 @@ import {
   calculateLevelFromTotalXp,
   evaluateXpDecision,
 } from './xpEngineService.js';
-import { SAFETY_RULESET_V2, GPS_METRICS_RULESET_V1, decodeTelemetryV2, corroborateSafetyV2, deriveAuthoritativeTripMetricsV1 } from './safetyRulesV2.js';
+import { SAFETY_RULESET_V2, GPS_METRICS_RULESET_V2, decodeTelemetryV2, corroborateSafetyV2, deriveAuthoritativeTripMetricsV1, blockingGpsIntegrityFlags } from './safetyRulesV2.js';
 
 export interface CreateTripRequest {
   tripId: string;
@@ -42,6 +42,10 @@ export interface CreateTripRequest {
 function safeNumber(value: any, fallback = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function currentTripRulesetVersion(): string {
+  return SAFETY_RULESET_V2 + '|' + GPS_METRICS_RULESET_V2 + '|' + XP_RULESET_V1.version;
 }
 
 function clamp(value: any, min: number, max: number): number {
@@ -254,7 +258,28 @@ export async function completeTrip(tripId: string, userId: string) {
       verifiedSafety.gpsQuality < 0.45 ||
       verifiedSafety.telemetryQuality < 0.60 ||
       verifiedSafety.motionCoverage < 0.60;
-    const gpsIntegrityFailed = gpsMetrics.integrityFlags.length > 0;
+    const blockingGpsFlags = blockingGpsIntegrityFlags(gpsMetrics.integrityFlags);
+    const gpsIntegrityFailed = blockingGpsFlags.length > 0;
+    const evidenceReasons: string[] = [];
+    if (insufficientEvidence) {
+      evidenceReasons.push(
+        'Insufficient evidence coverage ' +
+        '(GPS ' + Math.round(verifiedSafety.gpsQuality * 100) + '%' +
+        ', motion/orientation ' + Math.round(verifiedSafety.motionCoverage * 100) + '%' +
+        ', telemetry ' + Math.round(verifiedSafety.telemetryQuality * 100) + '%).'
+      );
+    }
+    if (gpsIntegrityFailed) {
+      evidenceReasons.push('GPS integrity checks failed (' + blockingGpsFlags.join(', ') + ').');
+    }
+    const baseFlags = (() => {
+      try {
+        const parsed = JSON.parse(trip.anti_gaming_flags_json || '[]');
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+      } catch {
+        return [];
+      }
+    })();
     const checkedTrip = {
       ...trip,
       distance_m: gpsMetrics.distanceM,
@@ -263,12 +288,12 @@ export async function completeTrip(tripId: string, userId: string) {
       ended_at: gpsMetrics.endedAtMs ? new Date(gpsMetrics.endedAtMs).toISOString() : trip.ended_at,
       telemetry_quality: verifiedSafety.telemetryQuality,
       anti_gaming_flags_json: JSON.stringify([
-        ...(() => { try { const parsed = JSON.parse(trip.anti_gaming_flags_json || '[]'); return Array.isArray(parsed) ? parsed : []; } catch { return []; } })(),
+        ...baseFlags,
         ...gpsMetrics.integrityFlags.map(flag => 'server_gps_integrity:' + flag),
       ]),
       trip_classification: (insufficientEvidence || gpsIntegrityFailed) ? 'SUSPICIOUS' : trip.trip_classification,
-      eligibility_reason: (insufficientEvidence || gpsIntegrityFailed)
-        ? 'The server could not establish sufficient trustworthy GPS, sensor, or orientation evidence for a confirmed driving reward.'
+      eligibility_reason: evidenceReasons.length > 0
+        ? evidenceReasons.join(' ')
         : trip.eligibility_reason,
     };
     const checkedMetrics = {
@@ -278,7 +303,7 @@ export async function completeTrip(tripId: string, userId: string) {
       gps_quality: gpsMetrics.gpsQuality,
       sensor_quality: verifiedSafety.motionCoverage,
     };
-    const safetyRulesetVersion = SAFETY_RULESET_V2 + '|' + GPS_METRICS_RULESET_V1 + '|' + XP_RULESET_V1.version;
+    const safetyRulesetVersion = currentTripRulesetVersion();
     const awardAt = new Date();
 
     // Daily and weekly limits are evaluated when the server issues XP.
@@ -340,7 +365,10 @@ export async function completeTrip(tripId: string, userId: string) {
       xp: decision.confirmedXp,
       reward_points: decision.rewardPoints,
       safety_score: decision.serverSafetyScore,
-      eligibility_reason: decision.reason || null,
+      telemetry_quality: checkedTrip.telemetry_quality,
+      trip_classification: checkedTrip.trip_classification,
+      anti_gaming_flags_json: checkedTrip.anti_gaming_flags_json,
+      eligibility_reason: decision.reason || checkedTrip.eligibility_reason || null,
       engine_version: safetyRulesetVersion,
     });
 
@@ -464,6 +492,47 @@ export async function completeTrip(tripId: string, userId: string) {
 
   endLiveTrip(tripId);
   return result;
+}
+
+export async function reverifyRejectedTrip(tripId: string, userId: string) {
+  // Lock and inspect the trip before changing state. Only an older, unawarded
+  // rejection may be re-evaluated under the updated GPS ruleset.
+  await db.transaction(async trx => {
+    const trip = await trx('trips')
+      .where({ id: tripId, user_id: userId })
+      .forUpdate()
+      .first();
+    if (!trip) throw Object.assign(new Error('Journey not found or unauthorized.'), { status: 404 });
+
+    if (trip.status === 'VALIDATED') return;
+    if (trip.status === 'REJECTED') {
+      const alreadyCurrent = String(trip.engine_version || '').includes(GPS_METRICS_RULESET_V2);
+      if (alreadyCurrent) return;
+
+      const xpLedger = await trx('xp_ledger').where({ trip_id: tripId }).first();
+      const rewardLedger = await trx('reward_ledger').where({ trip_id: tripId }).first();
+      if (xpLedger || rewardLedger || safeNumber(trip.xp) > 0 || safeNumber(trip.reward_points) > 0) {
+        throw Object.assign(
+          new Error('This journey already has ledger entries and cannot be reprocessed.'),
+          { status: 409 }
+        );
+      }
+
+      await trx('trips').where({ id: tripId, user_id: userId }).update({
+        status: 'COMPLETED',
+        xp: null,
+        reward_points: null,
+        eligibility_reason: null,
+      });
+      return;
+    }
+
+    if (trip.status !== 'COMPLETED') {
+      throw Object.assign(new Error('Only completed or previously rejected journeys can be rechecked.'), { status: 409 });
+    }
+  });
+
+  return completeTrip(tripId, userId);
 }
 
 export async function listTrips(userId: string, limit: number = 50) {

@@ -1143,7 +1143,13 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: St
         trips.firstOrNull { it.id == selected.id } ?: selected
     }
     if (currentSelectedTrip != null && userId != null) {
-        TripDetailDialog(currentSelectedTrip, db, userId) { selectedTrip = null }
+        TripDetailDialog(
+            trip = currentSelectedTrip,
+            db = db,
+            userId = userId,
+            onTripUpdated = { trips = db.listTrips(userId) },
+            onDismiss = { selectedTrip = null },
+        )
     }
 }
 
@@ -1185,10 +1191,19 @@ private fun LeaderboardScreen() {
 }
 
 @Composable
-private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, onDismiss: () -> Unit) {
+private fun TripDetailDialog(
+    trip: TripRecord,
+    db: CrediSafeDb,
+    userId: String,
+    onTripUpdated: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val coroutineScope = rememberCoroutineScope()
     var retryQueued by remember(trip.id) { mutableStateOf(false) }
+    var reverifyLoading by remember(trip.id) { mutableStateOf(false) }
+    var reverifyMessage by remember(trip.id) { mutableStateOf<String?>(null) }
     var events by remember { mutableStateOf<List<DrivingEvent>>(emptyList()) }
     LaunchedEffect(trip.id, userId) {
         events = db.listEvents(trip.id, userId)
@@ -1264,6 +1279,51 @@ private fun TripDetailDialog(trip: TripRecord, db: CrediSafeDb, userId: String, 
                     Spacer(Modifier.height(12.dp))
                     DiagnosticSection("Eligibility & Decision") {
                         Text(trip.eligibilityReason!!, color = if (trip.status == "REJECTED") Error else Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                    }
+                }
+                if (trip.status == "REJECTED") {
+                    Spacer(Modifier.height(12.dp))
+                    DiagnosticSection("Recheck journey verification") {
+                        Text(
+                            "Request a fresh server evaluation of this saved result. CrediSafe will only recheck an older rejection when no XP or reward ledger has been issued for the journey.",
+                            color = Muted,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                coroutineScope.launch {
+                                    reverifyLoading = true
+                                    reverifyMessage = null
+                                    val result = TripSyncManager(context).reverifyRejectedTrip(trip.id)
+                                    result.fold(
+                                        onSuccess = { decision ->
+                                            reverifyMessage = if (decision.eligible == true) {
+                                                "Server rechecked this journey and confirmed ${decision.authoritativeXp ?: 0} XP and ${decision.authoritativePoints ?: 0} reward points."
+                                            } else {
+                                                decision.eligibilityReason ?: "The server rechecked this journey; it remains ineligible under the current evidence rules."
+                                            }
+                                            onTripUpdated()
+                                        },
+                                        onFailure = { error ->
+                                            reverifyMessage = error.message ?: "The journey could not be rechecked."
+                                        },
+                                    )
+                                    reverifyLoading = false
+                                }
+                            },
+                            enabled = !reverifyLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Night),
+                        ) {
+                            Icon(Icons.Default.Refresh, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (reverifyLoading) "Rechecking…" else "Recheck with current rules")
+                        }
+                        reverifyMessage?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(it, color = if (trip.status == "REJECTED" && !reverifyLoading) White else Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                        }
                     }
                 }
                 if (trip.syncStatus in setOf("PENDING", "FAILED", "BLOCKED")) {

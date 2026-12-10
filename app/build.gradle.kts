@@ -42,8 +42,8 @@ android {
         applicationId = "com.credisafe.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = configValue("CREDISAFE_VERSION_CODE", "36").toIntOrNull() ?: 36
-        versionName = configValue("CREDISAFE_VERSION_NAME", "2.7.0-beta.4.8")
+        versionCode = configValue("CREDISAFE_VERSION_CODE", "37").toIntOrNull() ?: 37
+        versionName = configValue("CREDISAFE_VERSION_NAME", "2.7.0-beta.4.9")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

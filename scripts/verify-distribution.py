@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=36",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.8",
+        "CREDISAFE_VERSION_CODE=37",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.9",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -141,6 +141,7 @@ required_files = [
     "backend/src/services/telemetryChunkService.ts",
     "backend/tests/unit/telemetryChunkService.test.ts",
     "backend/migrations/20261210000000_telemetry_chunk_uploads.sql",
+    "backend/migrations/20261210000100_reward_ledger_conflict_target.sql",
     "app/src/main/java/com/credisafe/mobile/domain/MotionEventDetectorV2.kt",
     "app/src/main/java/com/credisafe/mobile/domain/SustainedOverspeedDetectorV2.kt",
     "backend/migrations/20260829000000_mobility_intelligence_v2_6.sql",
@@ -227,7 +228,24 @@ telemetry_sync = require_text(
 )
 gps_metrics = require_text(
     "backend/src/services/safetyRulesV2.ts",
-    ["GPS_METRICS_RULESET_V1", "deriveAuthoritativeTripMetricsV1", "locationTimestampMs"],
+    ["GPS_METRICS_RULESET_V2", "deriveAuthoritativeTripMetricsV1", "locationTimestampMs", "blockingGpsIntegrityFlags"],
+)
+
+trip_reverification_api = require_text(
+    "backend/src/api/v1.ts",
+    ["router.post('/trips/:tripId/reverify'", "reverifyRejectedTrip"],
+)
+trip_reverification_service = require_text(
+    "backend/src/services/tripService.ts",
+    ["reverifyRejectedTrip", "GPS_METRICS_RULESET_V2", "reward_ledger"],
+)
+trip_reverification_client = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
+    ['@POST("trips/{tripId}/reverify")', "reverifyRejectedTrip"],
+)
+trip_reverification_ui = require_text(
+    "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
+    ["Recheck with current rules", "Recheck journey verification"],
 )
 
 backend_env = require_text(
@@ -339,6 +357,11 @@ beta48_workflow = require_text(
     ["VERSION: '2.7.0-beta.4.8'", "CODE: '36'", "Same signing certificate as published Beta 4.7: VERIFIED", "gh release create"],
 )
 
+beta49_workflow = require_text(
+    ".github/workflows/publish-beta4-9.yml",
+    ["VERSION: '2.7.0-beta.4.9'", "CODE: '37'", "Same signing certificate as published Beta 4.8: VERIFIED", "gh release create"],
+)
+
 sync_manager = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
     ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount", "encodeDefaults = true", "tripSyncApiJson.asConverterFactory"],
@@ -424,6 +447,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.8 integrated reliability verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.9 integrated reliability verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")

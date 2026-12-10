@@ -302,6 +302,53 @@ class TripSyncManager(context: Context) {
     }
 
     /**
+     * Requests a safe server-side recheck for a previously rejected journey.
+     * The API only reopens old rejected trips with no XP/reward ledger entries.
+     */
+    suspend fun reverifyRejectedTrip(tripId: String): Result<com.credisafe.mobile.data.api.UploadResponse> {
+        if (auth.getUserId().isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Sign in to recheck this journey."))
+        }
+        if (!auth.hasSessionMaterial()) {
+            return Result.failure(IllegalStateException("Cloud session expired; sign in again to recheck this journey."))
+        }
+        return try {
+            val response = api.reverifyRejectedTrip(tripId)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true) {
+                throw httpFailure("Journey recheck failed", response)
+            }
+
+            val xp = body.authoritativeXp
+                ?: throw IllegalStateException("The server did not return an authoritative XP result.")
+            val points = body.authoritativePoints
+                ?: throw IllegalStateException("The server did not return an authoritative reward result.")
+            val distanceM = body.authoritativeDistanceM
+                ?: throw IllegalStateException("The server did not return verified distance.")
+            val durationMs = body.authoritativeDurationMs
+                ?: throw IllegalStateException("The server did not return verified duration.")
+            val eligible = body.eligible
+                ?: throw IllegalStateException("The server did not return an eligibility decision.")
+            val breakdownJson = runCatching { json.encodeToString(body.breakdown) }.getOrDefault("")
+
+            db.updateAuthoritativeDecision(
+                tripId = tripId,
+                xp = xp,
+                points = points,
+                safetyScore = body.authoritativeSafetyScore,
+                status = if (eligible) "VALIDATED" else "REJECTED",
+                eligibilityReason = body.eligibilityReason,
+                breakdownJson = breakdownJson,
+                distanceM = distanceM,
+                durationMs = durationMs,
+            )
+            Result.success(body)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    /**
      * Reconciles this device's local vehicles with the canonical Neon registry.
      * Server rows win on ID conflicts; local-only vehicles are uploaded first.
      */
