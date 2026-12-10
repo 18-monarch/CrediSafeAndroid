@@ -11,6 +11,14 @@ const MAX_DECODED_BYTES = 25_000_000;
 const MIN_RECORDED_SAMPLES = 10;
 const EVIDENCE_WINDOW_MS = 1500;
 export const GPS_METRICS_RULESET_V1 = 'GPS_METRICS_RULESET_V1';
+export const GPS_METRICS_RULESET_V2 = 'GPS_METRICS_RULESET_V2';
+
+// A short gap is diagnostic, not an automatic rejection. Rewardable time and
+// distance still exclude every segment outside the continuous-fix window.
+const NON_BLOCKING_GPS_INTEGRITY_FLAGS = new Set(['GPS_COVERAGE_GAP']);
+export function blockingGpsIntegrityFlags(flags: string[]): string[] {
+  return flags.filter(flag => !NON_BLOCKING_GPS_INTEGRITY_FLAGS.has(flag));
+}
 
 export interface TelemetrySampleV2 {
   timestampMs: number;
@@ -92,7 +100,7 @@ function gpsFixQuality(accuracyM: number | null): number {
 
 
 export interface AuthoritativeTripMetricsV1 {
-  rulesetVersion: typeof GPS_METRICS_RULESET_V1;
+  rulesetVersion: typeof GPS_METRICS_RULESET_V2;
   distanceM: number;
   durationMs: number;
   startedAtMs: number;
@@ -176,8 +184,10 @@ export function deriveAuthoritativeTripMetricsV1(
     .sort((a, b) => a[0] - b[0])
     .map(([locationTimestampMs, sample]) => ({ ...sample, locationTimestampMs }));
 
-  const gpsSampleCoverage = samples.length
-    ? accurateCoordinateSamples / samples.length
+  // This is a GPS coverage ratio, not a GPS-vs-IMU sampling ratio. The Android
+  // stream intentionally contains high-rate sensor records alongside GPS fixes.
+  const gpsSampleCoverage = coordinateSamples.length
+    ? accurateCoordinateSamples / coordinateSamples.length
     : 0;
   if (gpsSampleCoverage < 0.80) integrityFlags.add('GPS_SAMPLE_COVERAGE_LOW');
   if (fixes.length < 3) integrityFlags.add('GPS_FIXES_INSUFFICIENT');
@@ -202,6 +212,7 @@ export function deriveAuthoritativeTripMetricsV1(
   let maxSpeedKmh = 0;
   let distanceSegments = 0;
   const MAX_FIX_GAP_MS = 15_000;
+  const MAX_TOLERATED_GPS_GAP_MS = 60_000;
 
   for (let index = 1; index < fixes.length; index++) {
     const previous = fixes[index - 1];
@@ -213,6 +224,7 @@ export function deriveAuthoritativeTripMetricsV1(
     }
     if (dtMs > MAX_FIX_GAP_MS) {
       integrityFlags.add('GPS_COVERAGE_GAP');
+      if (dtMs > MAX_TOLERATED_GPS_GAP_MS) integrityFlags.add('GPS_GAP_TOO_LONG');
       continue;
     }
 
@@ -248,7 +260,7 @@ export function deriveAuthoritativeTripMetricsV1(
     : 0;
 
   return {
-    rulesetVersion: GPS_METRICS_RULESET_V1,
+    rulesetVersion: GPS_METRICS_RULESET_V2,
     distanceM: Math.round(distanceM * 10) / 10,
     durationMs: Math.trunc(coveredDurationMs),
     startedAtMs,
