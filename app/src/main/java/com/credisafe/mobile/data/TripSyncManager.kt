@@ -316,7 +316,9 @@ class TripSyncManager(context: Context) {
             val localOnly = db.listVehicles(userId).filterNot { it.id in remoteIds }
             val canonicalPrimaryExists = remote.any { it.isPrimary }
             val selectedPrimaryId = if (canonicalPrimaryExists) null
-                else localOnly.firstOrNull { it.isPrimary }?.id ?: localOnly.firstOrNull()?.id
+                else localOnly.firstOrNull { it.isPrimary }?.id
+                    ?: remote.firstOrNull()?.id
+                    ?: localOnly.firstOrNull()?.id
 
             localOnly.forEach { vehicle ->
                 val response = api.upsertVehicle(
@@ -332,6 +334,21 @@ class TripSyncManager(context: Context) {
                 if (!response.isSuccessful || response.body()?.id != vehicle.id) {
                     throw httpFailure("Vehicle upload failed", response)
                 }
+            }
+
+            if (!canonicalPrimaryExists && selectedPrimaryId != null && selectedPrimaryId in remoteIds) {
+                val primary = remote.first { it.id == selectedPrimaryId }
+                val response = api.upsertVehicle(
+                    VehicleUpsertRequest(
+                        id = primary.id,
+                        make = primary.make,
+                        model = primary.model,
+                        registrationNumber = primary.registrationNumber,
+                        vehicleType = primary.vehicleType,
+                        isPrimary = true,
+                    )
+                )
+                if (!response.isSuccessful) throw httpFailure("Primary vehicle synchronization failed", response)
             }
 
             val latest = api.listVehicles()
