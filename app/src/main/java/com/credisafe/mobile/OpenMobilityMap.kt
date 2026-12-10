@@ -46,7 +46,6 @@ fun OpenMobilityMap(
     val styleStarted = remember { mutableStateOf(false) }
     val styleLoaded = remember { mutableStateOf(false) }
     val lastRouteKey = remember { mutableStateOf("") }
-    val retryRevision = remember { mutableStateOf(0) }
 
     val mapView = remember {
         MapLibre.getInstance(context.applicationContext)
@@ -56,7 +55,6 @@ fun OpenMobilityMap(
     val failedListener = remember(mapView) {
         MapView.OnDidFailLoadingMapListener { errorMessage ->
             styleLoaded.value = false
-            styleStarted.value = false
             val message = errorMessage.take(140).ifBlank { "Map tiles could not be loaded." }
             mapError.value = message
             mapStatus.value = "Map unavailable"
@@ -129,6 +127,8 @@ fun OpenMobilityMap(
                         map.setStyle(BuildConfig.MAP_STYLE_URL) {
                             styleLoaded.value = true
                             mapError.value = null
+                            lastRouteKey.value = "__initial__"
+                            map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(22.5, 78.9), 4.7), 450)
                             mapStatus.value = "Map ready"
                             latestOnMapState.value("Map ready")
                             lastRouteKey.value = ""
@@ -160,7 +160,6 @@ fun OpenMobilityMap(
                     styleStarted.value = false
                     styleLoaded.value = false
                     lastRouteKey.value = ""
-                    retryRevision.value++
                     latestOnMapState.value("Retrying map…")
                 }) {
                     Text("Retry map")
