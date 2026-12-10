@@ -37,3 +37,16 @@ Beta 4.4 is required for the GPS-derived scoring contract. Older clients do not 
 - Same application ID and signing certificate as Beta 4.7; install over the prior release without clearing app data.
 
 Beta 4.8 replaces the 4.7 installer after its signed release pipeline passes package metadata and certificate-continuity checks.
+
+
+## Current release — Beta 4.9
+
+- Version: `2.7.0-beta.4.9`
+- Version code: `37`
+- Package: `com.credisafe.mobile`
+- Fixes reward-ledger conflict-target inference that caused PostgreSQL `42P10` and rolled-back trip finalization.
+- GPS coverage is measured across GPS-bearing records rather than mixed-rate IMU samples.
+- GPS segments spanning a fix gap are excluded from rewarded distance/time. Short gaps remain diagnostic when aggregate coverage is adequate; gaps over 60 seconds and low temporal coverage still block rewards.
+- Server persists the final classification, verified telemetry quality and GPS integrity flags for diagnosis.
+- Adds an authenticated recheck action for prior rejected journeys only when no XP or reward ledger has ever been issued.
+- Same application ID and signing certificate as Beta 4.8; install over the prior release without clearing app data.
