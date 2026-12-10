@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import { AuthError, createSession, refreshSession, revokeSession } from '../auth/authService.js';
 import { authMiddleware, AuthRequest } from '../middleware/authMiddleware.js';
 import * as tripService from '../services/tripService.js';
 import * as telemetryService from '../services/telemetryService.js';
+import * as telemetryChunkService from '../services/telemetryChunkService.js';
 import db from '../db/knex.js';
 import { getRoadContext } from '../services/roadContextService.js';
 import { issueRoadLimitProof } from '../services/roadLimitProof.js';
@@ -208,6 +210,33 @@ router.post('/trips/:tripId/telemetry', authMiddleware, async (req: AuthRequest,
   }
 });
 
+router.post('/trips/:tripId/telemetry/chunks', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const tripId = req.params.tripId as string;
+    if (!tripId || req.body?.tripId !== tripId) {
+      return res.status(400).json({ error: { code: 'trip_id_mismatch', message: 'Path and payload trip IDs must match.' } });
+    }
+    const result = await telemetryChunkService.processTelemetryChunk(req.userId!, req.body);
+    return res.status(200).json(result);
+  } catch (err: any) {
+    if (err instanceof telemetryChunkService.TelemetryChunkError) {
+      return res.status(err.status).json({ error: { code: err.code, message: err.message } });
+    }
+    const requestId = randomUUID();
+    console.error('[trips/telemetry/chunk] failed', {
+      requestId,
+      name: err instanceof Error ? err.name : typeof err,
+      code: typeof err?.code === 'string' ? err.code : undefined,
+      table: typeof err?.table === 'string' ? err.table : undefined,
+      constraint: typeof err?.constraint === 'string' ? err.constraint : undefined,
+    });
+    return res.status(503).json({
+      error: { code: 'telemetry_chunk_unavailable', message: 'Journey evidence could not be saved right now. Retry sync; uploaded chunks are safe to resend.' },
+      requestId,
+    });
+  }
+});
+
 router.post('/trips/:tripId/complete', authMiddleware, async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
@@ -216,14 +245,27 @@ router.post('/trips/:tripId/complete', authMiddleware, async (req: AuthRequest, 
     res.json(result);
   } catch (err: any) {
     const needsGpsSchemaUpgrade = String(err?.message || '').startsWith('GPS_FIX_TIMESTAMP_REQUIRED');
-    res.status(needsGpsSchemaUpgrade ? 409 : 500).json({
+    const requestId = randomUUID();
+    const source = typeof err === 'object' && err !== null ? err as Record<string, unknown> : {};
+    const safe: Record<string, string> = {};
+    for (const key of ['name', 'code', 'severity', 'schema', 'table', 'column', 'constraint', 'routine']) {
+      const value = source[key];
+      if (typeof value === 'string' || typeof value === 'number') safe[key] = String(value).slice(0, 120);
+    }
+    console.error('[trips/complete] finalization failed', {
+      requestId,
+      stage: typeof source.tripFinalizationStage === 'string' ? source.tripFinalizationStage : 'unknown',
+      ...safe,
+    });
+    return res.status(needsGpsSchemaUpgrade ? 409 : 500).json({
       error: {
-        code: needsGpsSchemaUpgrade ? 'gps_fix_timestamp_required' : 'server_error',
+        code: needsGpsSchemaUpgrade ? 'gps_fix_timestamp_required' : 'trip_finalization_failed',
         message: needsGpsSchemaUpgrade
-          ? 'Update CrediSafe Android to Beta 4.4 before synchronizing this journey.'
-          : err.message,
+          ? 'This older journey is missing required GPS-fix timestamps. Keep the record and record a new journey on the current app.'
+          : 'The server could not save this journey verification result. The local journey is safe; retry sync after the service recovers.',
       },
       ...(needsGpsSchemaUpgrade ? { minimumAppVersion: '2.7.0-beta.4.4' } : {}),
+      requestId,
     });
   }
 });
