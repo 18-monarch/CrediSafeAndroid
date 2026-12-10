@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/publish-beta4-8.yml'
+      - '.github/workflows/publish-beta4-9.yml'
       - 'gradle.properties'
       - 'app/build.gradle.kts'
       - 'app/src/main/**'
