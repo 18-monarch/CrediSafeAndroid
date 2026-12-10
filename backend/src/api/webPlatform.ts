@@ -111,6 +111,32 @@ function normalizeVehicle(value: any) {
   };
 }
 
+router.get('/status', async (req: AuthRequest, res) => {
+  const subject = String(req.header('x-credisafe-web-subject') ?? '');
+  if (!isUuid(subject)) return fail(res, 401, 'invalid_website_subject', 'Website identity is invalid.');
+  const link = await db('web_account_links')
+    .select('linked_at', 'imported_vehicle_count')
+    .where({ supabase_user_id: subject, status: 'ACTIVE' })
+    .first();
+  res.set('Cache-Control', 'private, no-store');
+  return res.json({
+    linked: Boolean(link),
+    linkedAt: link?.linked_at ?? null,
+    importedVehicleCount: Number(link?.imported_vehicle_count ?? 0),
+  });
+});
+
+router.delete('/link', async (req: AuthRequest, res) => {
+  const subject = String(req.header('x-credisafe-web-subject') ?? '');
+  if (!isUuid(subject)) return fail(res, 401, 'invalid_website_subject', 'Website identity is invalid.');
+  const now = new Date();
+  await db('web_account_links')
+    .where({ supabase_user_id: subject, status: 'ACTIVE' })
+    .update({ status: 'REVOKED', revoked_at: now, updated_at: now });
+  res.set('Cache-Control', 'private, no-store');
+  return res.json({ linked: false, revoked: true });
+});
+
 async function requireLinkedAccount(userId: string, res: Response) {
   const link = await db('web_account_links')
     .select('supabase_user_id', 'linked_at', 'imported_vehicle_count')
