@@ -5,6 +5,7 @@ import { issueRoadLimitProof } from '../../src/services/roadLimitProof.js';
 process.env.ROAD_LIMIT_PROOF_SECRET = 'unit-test-proof-signing-key-never-used-in-production';
 import {
   SAFETY_RULESET_V2, decodeTelemetryV2, corroborateSafetyV2, deriveAuthoritativeTripMetricsV1,
+  blockingGpsIntegrityFlags,
   type TelemetrySampleV2,
 } from '../../src/services/safetyRulesV2.js';
 
@@ -141,17 +142,16 @@ describe('Safety Rules v2 proof-based scoring', () => {
 
 describe('Server-derived GPS distance and duration', () => {
   const gpsStart = Date.parse('2026-10-24T08:00:00.000Z');
-  function routeSamples(options: { count?: number; missingLocationTime?: boolean; gapAt?: number; teleportAt?: number } = {}) {
+  function routeSamples(options: { count?: number; missingLocationTime?: boolean; gapAt?: number; gapDurationMs?: number; teleportAt?: number } = {}) {
     const count = options.count ?? 121;
     const longitudePerFiveMeters = 5 / (111_320 * Math.cos(19.0 * Math.PI / 180));
     return Array.from({ length: count }, (_, index) => {
-      const timestamp = gpsStart + index * 1000 + (options.gapAt != null && index > options.gapAt ? 30_000 : 0);
+      const timestamp = gpsStart + index * 1000 + (options.gapAt != null && index > options.gapAt ? (options.gapDurationMs ?? 30_000) : 0);
       const longitude = 72.0 + index * longitudePerFiveMeters +
         (options.teleportAt === index ? 0.05 : 0);
       return {
         timestampMs: timestamp,
-        locationTimestampMs: options.missingLocationTime ? undefined :
-          timestamp + (options.gapAt === index ? 30_000 : 0),
+        locationTimestampMs: options.missingLocationTime ? undefined : timestamp,
         latitude: 19.0,
         longitude,
         accuracyM: 8,
@@ -187,11 +187,51 @@ describe('Server-derived GPS distance and duration', () => {
     );
   });
 
-  it('marks long GPS gaps as insufficient temporal coverage instead of awarding idle duration', () => {
-    const samples = routeSamples({ gapAt: 59 });
-    const result = deriveAuthoritativeTripMetricsV1(tripWindow, samples);
+  it('treats a short GPS gap as diagnostic when aggregate route coverage remains adequate', () => {
+    const result = deriveAuthoritativeTripMetricsV1(
+      { started_at: new Date(gpsStart), ended_at: new Date(gpsStart + 140_000) },
+      routeSamples({ gapAt: 59, gapDurationMs: 20_000 }),
+    );
     assert.ok(result.integrityFlags.includes('GPS_COVERAGE_GAP'));
-    assert.ok(result.durationMs < result.endedAtMs - result.startedAtMs);
+    assert.ok(!result.integrityFlags.includes('GPS_GAP_TOO_LONG'));
+    assert.ok(result.temporalCoverage >= 0.70);
+    assert.deepEqual(blockingGpsIntegrityFlags(result.integrityFlags), []);
+  });
+
+  it('blocks a GPS outage longer than the tolerated maximum', () => {
+    const result = deriveAuthoritativeTripMetricsV1(
+      { started_at: new Date(gpsStart), ended_at: new Date(gpsStart + 210_000) },
+      routeSamples({ gapAt: 59, gapDurationMs: 90_000 }),
+    );
+    assert.ok(result.integrityFlags.includes('GPS_COVERAGE_GAP'));
+    assert.ok(result.integrityFlags.includes('GPS_GAP_TOO_LONG'));
+    assert.ok(blockingGpsIntegrityFlags(result.integrityFlags).includes('GPS_GAP_TOO_LONG'));
+    assert.ok(result.temporalCoverage < 0.70);
+  });
+
+  it('calculates GPS sample coverage only from GPS-bearing records in the mixed-rate stream', () => {
+    const fixes = routeSamples();
+    const mixedRateSamples: TelemetrySampleV2[] = [];
+    fixes.forEach((fix, index) => {
+      mixedRateSamples.push(fix);
+      if (index < fixes.length - 1) {
+        for (let offset = 1; offset <= 9; offset++) {
+          mixedRateSamples.push({
+            timestampMs: fix.timestampMs + offset * 100,
+            latitude: null,
+            longitude: null,
+            accuracyM: null,
+            locationTimestampMs: null,
+          });
+        }
+      }
+    });
+    const result = deriveAuthoritativeTripMetricsV1(
+      tripWindow,
+      mixedRateSamples,
+    );
+    assert.equal(result.gpsSampleCoverage, 1);
+    assert.ok(!result.integrityFlags.includes('GPS_SAMPLE_COVERAGE_LOW'));
   });
 
   it('flags impossible GPS jumps and does not include the jump in distance', () => {
