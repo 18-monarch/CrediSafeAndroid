@@ -80,18 +80,21 @@ class TripSyncManager(context: Context) {
     }
 
     private fun httpFailure(stage: String, code: Int, rawBody: String): IllegalStateException {
-        val serverMessage = runCatching {
+        val errorDetails = runCatching {
             val root = JSONObject(rawBody)
             val nestedError = root.optJSONObject("error")
-            listOf(
+            val message = listOf(
                 root.optString("message"),
                 nestedError?.optString("message").orEmpty(),
                 nestedError?.optString("code").orEmpty(),
                 root.optString("error"),
             ).firstOrNull { it.isNotBlank() && it != "null" }
-        }.getOrNull()?.take(180)
+            val requestId = root.optString("requestId").takeIf { it.isNotBlank() && it != "null" }
+            listOfNotNull(message?.take(150), requestId?.let { "Reference: $it" }).joinToString(" · ")
+                .takeIf { it.isNotBlank() }
+        }.getOrNull()
 
-        val suffix = serverMessage?.let { ": $it" }.orEmpty()
+        val suffix = errorDetails?.let { ": $it" }.orEmpty()
         return IllegalStateException("$stage (HTTP $code)$suffix".take(360))
     }
 
