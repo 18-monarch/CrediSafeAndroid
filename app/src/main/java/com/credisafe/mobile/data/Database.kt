@@ -741,7 +741,15 @@ class CrediSafeDb(context: Context) :
                     put("vehicle_type", vehicle.vehicleType)
                     put("is_primary", if (vehicle.isPrimary) 1 else 0)
                 }
-                database.insertWithOnConflict("vehicles", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                val updated = database.update(
+                    "vehicles",
+                    values,
+                    "id=? AND user_id=?",
+                    arrayOf(vehicle.id, userId),
+                )
+                if (updated == 0) {
+                    database.insertWithOnConflict("vehicles", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+                }
             }
             database.setTransactionSuccessful()
         } finally {
