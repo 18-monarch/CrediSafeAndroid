@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
+import { validate as isUuid } from 'uuid';
 import { AuthError, createSession, refreshSession, revokeSession } from '../auth/authService.js';
 import { authMiddleware, AuthRequest } from '../middleware/authMiddleware.js';
 import * as tripService from '../services/tripService.js';
@@ -161,6 +162,107 @@ router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
     return res.status(503).json({
       error: { code: 'account_status_unavailable', message: 'Account status is temporarily unavailable.' },
     });
+  }
+});
+
+// Canonical shared vehicle registry. Android and the linked website both read
+// these records; verification remains server-owned and user-entered data is UNVERIFIED.
+function vehicleResponse(row: any) {
+  const makeModel = String(row.make_model ?? '').trim();
+  const make = String(row.make ?? '').trim() || makeModel.split(/\\s+/, 2)[0] || 'Vehicle';
+  const model = String(row.model ?? '').trim() || (makeModel && makeModel !== make ? makeModel : '');
+  return {
+    id: String(row.id),
+    make,
+    model,
+    makeModel: makeModel || [make, model].filter(Boolean).join(' '),
+    registrationNumber: row.registration_number ?? '',
+    vehicleType: row.vehicle_type ?? 'other',
+    isPrimary: Boolean(row.is_primary),
+    verificationStatus: String(row.verification_status ?? 'UNVERIFIED').toUpperCase() === 'VERIFIED' ? 'verified' : 'pending',
+    sourcePlatform: row.source_platform ?? 'ANDROID',
+    createdAt: row.created_at,
+  };
+}
+
+router.get('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const rows = await db('vehicles')
+      .where({ user_id: req.userId! })
+      .orderBy('is_primary', 'desc')
+      .orderBy('created_at', 'asc');
+    res.set('Cache-Control', 'private, no-store');
+    return res.json(rows.map(vehicleResponse));
+  } catch (error) {
+    console.error('[vehicles/list] failed', {
+      name: error instanceof Error ? error.name : typeof error,
+      code: typeof (error as any)?.code === 'string' ? (error as any).code : undefined,
+    });
+    return res.status(503).json({ error: { code: 'vehicles_unavailable', message: 'Vehicle details are temporarily unavailable.' } });
+  }
+});
+
+router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
+  const id = String(req.body?.id ?? '');
+  const make = typeof req.body?.make === 'string' ? req.body.make.trim().slice(0, 80) : '';
+  const model = typeof req.body?.model === 'string' ? req.body.model.trim().slice(0, 80) : '';
+  const registrationNumber = typeof req.body?.registrationNumber === 'string'
+    ? req.body.registrationNumber.trim().toUpperCase().slice(0, 20)
+    : '';
+  const vehicleType = String(req.body?.vehicleType ?? 'other').toLowerCase();
+  const isPrimary = req.body?.isPrimary === true;
+  if (!isUuid(id) || make.length < 2 || model.length < 1 ||
+      (registrationNumber && (registrationNumber.length < 4 || !/^[A-Z0-9 -]+$/.test(registrationNumber))) ||
+      !['car', 'bike', 'scooter', 'other'].includes(vehicleType)) {
+    return res.status(422).json({ error: { code: 'invalid_vehicle', message: 'Enter a valid vehicle ID, make, model, registration and type.' } });
+  }
+
+  try {
+    let created = false;
+    await db.transaction(async trx => {
+      const existing = await trx('vehicles').where({ id }).forUpdate().first();
+      if (existing && existing.user_id !== req.userId) {
+        const error = new Error('Vehicle ID belongs to another account.');
+        (error as any).status = 409;
+        (error as any).code = 'vehicle_ownership_conflict';
+        throw error;
+      }
+      if (isPrimary) await trx('vehicles').where({ user_id: req.userId }).whereNot({ id }).update({ is_primary: false });
+      const values = {
+        make,
+        model,
+        make_model: [make, model].filter(Boolean).join(' ').slice(0, 160),
+        registration_number: registrationNumber || null,
+        vehicle_type: vehicleType,
+        is_primary: isPrimary,
+      };
+      if (existing) {
+        await trx('vehicles').where({ id, user_id: req.userId }).update(values);
+      } else {
+        created = true;
+        await trx('vehicles').insert({
+          id,
+          user_id: req.userId!,
+          ...values,
+          verification_status: 'UNVERIFIED',
+          source_platform: 'ANDROID',
+        });
+      }
+    });
+    const saved = await db('vehicles').where({ id, user_id: req.userId! }).first();
+    if (!saved) throw new Error('Vehicle write did not persist.');
+    res.set('Cache-Control', 'private, no-store');
+    return res.status(created ? 201 : 200).json(vehicleResponse(saved));
+  } catch (error: any) {
+    if (error?.status === 409) {
+      return res.status(409).json({ error: { code: error.code ?? 'vehicle_conflict', message: error.message } });
+    }
+    console.error('[vehicles/upsert] failed', {
+      name: error instanceof Error ? error.name : typeof error,
+      code: typeof error?.code === 'string' ? error.code : undefined,
+      constraint: typeof error?.constraint === 'string' ? error.constraint : undefined,
+    });
+    return res.status(503).json({ error: { code: 'vehicle_save_unavailable', message: 'Vehicle details could not be saved right now.' } });
   }
 });
 
