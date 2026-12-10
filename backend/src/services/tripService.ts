@@ -169,7 +169,10 @@ export async function uploadEvents(tripId: string, userId: string, events: any[]
 }
 
 export async function completeTrip(tripId: string, userId: string) {
-  const result = await db.transaction(async trx => {
+  let finalizationStage = 'lock_trip';
+  let result: any;
+  try {
+    result = await db.transaction(async trx => {
     const trip = await trx('trips')
       .where({ id: tripId, user_id: userId })
       .forUpdate()
@@ -177,6 +180,7 @@ export async function completeTrip(tripId: string, userId: string) {
 
     if (!trip) throw new Error('Trip not found or unauthorized');
 
+    finalizationStage = 'lock_user';
     const user = await trx('users')
       .where({ id: userId })
       .forUpdate()
@@ -231,14 +235,18 @@ export async function completeTrip(tripId: string, userId: string) {
       };
     }
 
+    finalizationStage = 'load_evidence';
     const metrics = await trx('trip_metrics').where({ trip_id: tripId }).first();
     const events = await trx('driving_events').where({ trip_id: tripId });
     // No confirmed XP without a verified, persisted, chronological telemetry upload.
     // A missing upload fails safely and is retriable; never finalize a journey as
     // rejected just because mobile data was temporarily offline.
     const telemetryAsset = await trx('telemetry_assets').where({ trip_id: tripId }).first();
+    finalizationStage = 'decode_telemetry';
     const evidenceSamples = decodeTelemetryV2(telemetryAsset || {});
+    finalizationStage = 'derive_gps_metrics';
     const gpsMetrics = deriveAuthoritativeTripMetricsV1(trip, evidenceSamples);
+    finalizationStage = 'corroborate_safety';
     const verifiedSafety = corroborateSafetyV2(trip, events, evidenceSamples);
     // No motion/orientation evidence must never be mistaken for flawless
     // driving simply because no harsh-motion events were detected.
@@ -280,6 +288,7 @@ export async function completeTrip(tripId: string, userId: string) {
 
     const startOfWeekUtc = getStartOfWeekUtc(startOfTodayUtc);
 
+    finalizationStage = 'read_xp_caps';
     const dailyStats = await trx('xp_ledger')
       .where({ user_id: userId, source_type: 'TRIP' })
       .where('created_at', '>=', startOfTodayUtc.toISOString())
@@ -321,6 +330,7 @@ export async function completeTrip(tripId: string, userId: string) {
     const isEligible = decision.eligible && decision.confirmedXp >= 0;
     const finalStatus = isEligible ? 'VALIDATED' : 'REJECTED';
 
+    finalizationStage = 'persist_trip_decision';
     await trx('trips').where({ id: tripId }).update({
       started_at: checkedTrip.started_at,
       ended_at: checkedTrip.ended_at,
@@ -334,6 +344,7 @@ export async function completeTrip(tripId: string, userId: string) {
       engine_version: safetyRulesetVersion,
     });
 
+    finalizationStage = 'persist_trip_metrics';
     await trx('trip_metrics').where({ trip_id: tripId }).update({
       avg_speed_kmh: gpsMetrics.avgSpeedKmh,
       max_speed_kmh: gpsMetrics.maxSpeedKmh,
@@ -349,6 +360,7 @@ export async function completeTrip(tripId: string, userId: string) {
 
       // Ignore unique-key conflicts only. Any other insertion error must abort
       // the transaction so XP, reward points and the immutable ledgers stay aligned.
+      finalizationStage = 'write_xp_ledger';
       const xpRows = await trx('xp_ledger')
         .insert({
           user_id: userId,
@@ -373,6 +385,7 @@ export async function completeTrip(tripId: string, userId: string) {
         throw new Error('An XP ledger record already exists for this unfinished trip; reconciliation is required.');
       }
 
+      finalizationStage = 'write_reward_ledger';
       const rewardRows = await trx('reward_ledger')
         .insert({
           user_id: userId,
@@ -395,6 +408,7 @@ export async function completeTrip(tripId: string, userId: string) {
 
     const newLevelInfo = calculateLevelFromTotalXp(newTotalXp);
 
+    finalizationStage = 'update_user_totals';
     await trx('users').where({ id: userId }).update({
       total_xp: newTotalXp,
       total_points: newTotalPoints,
@@ -402,6 +416,7 @@ export async function completeTrip(tripId: string, userId: string) {
       updated_at: new Date(),
     });
 
+    finalizationStage = 'write_sync_audit';
     await trx('sync_audit').insert({
       trip_id: tripId,
       sync_status: isEligible ? 'SYNCED' : 'REJECTED',
@@ -439,7 +454,13 @@ export async function completeTrip(tripId: string, userId: string) {
       progressPercent: newLevelInfo.progressPercent,
       dailyCapRemaining,
     };
-  });
+    });
+  } catch (error) {
+    if (error && typeof error === 'object') {
+      (error as Record<string, unknown>).tripFinalizationStage = finalizationStage;
+    }
+    throw error;
+  }
 
   endLiveTrip(tripId);
   return result;

@@ -105,6 +105,52 @@ data class TelemetryUploadRequest(
 )
 
 @Serializable
+data class TelemetryChunkUploadRequest(
+    val tripId: String,
+    val chunkIndex: Int,
+    val chunkCount: Int,
+    val totalSampleCount: Int,
+    val chunkSampleCount: Int,
+    val firstTimestamp: Long,
+    val lastTimestamp: Long,
+    val sha256: String,
+    val data: String,
+)
+
+@Serializable
+data class TelemetryChunkUploadResponse(
+    val success: Boolean,
+    val complete: Boolean,
+    val receivedChunks: Int,
+    val chunkCount: Int,
+    val sampleCount: Int? = null,
+    val message: String? = null,
+)
+
+@Serializable
+data class VehicleDto(
+    val id: String,
+    val make: String,
+    val model: String,
+    val registrationNumber: String? = null,
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+    val verificationStatus: String = "pending",
+    val sourcePlatform: String? = null,
+    val createdAt: String? = null,
+)
+
+@Serializable
+data class VehicleUpsertRequest(
+    val id: String,
+    val make: String,
+    val model: String,
+    val registrationNumber: String? = null,
+    val vehicleType: String = "other",
+    val isPrimary: Boolean = false,
+)
+
+@Serializable
 data class LiveTelemetryFrame(
     val tripId: String,
     val sequenceNumber: Long,
@@ -292,6 +338,18 @@ interface CloudApi {
         @Path("tripId") tripId: String,
         @Body telemetry: TelemetryUploadRequest,
     ): Response<UploadResponse>
+
+    @POST("trips/{tripId}/telemetry/chunks")
+    suspend fun uploadTelemetryChunk(
+        @Path("tripId") tripId: String,
+        @Body telemetry: TelemetryChunkUploadRequest,
+    ): Response<TelemetryChunkUploadResponse>
+
+    @GET("vehicles")
+    suspend fun listVehicles(): Response<List<VehicleDto>>
+
+    @POST("vehicles")
+    suspend fun upsertVehicle(@Body vehicle: VehicleUpsertRequest): Response<VehicleDto>
 
     @POST("trips/{tripId}/complete")
     suspend fun completeTrip(@Path("tripId") tripId: String): Response<UploadResponse>

@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=35",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.7",
+        "CREDISAFE_VERSION_CODE=36",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.8",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -138,6 +138,9 @@ required_files = [
     "docs/ANDROID_ACCOUNT_STATUS.md",
     "backend/src/services/roadContextService.ts",
     "backend/src/services/safetyRulesV2.ts",
+    "backend/src/services/telemetryChunkService.ts",
+    "backend/tests/unit/telemetryChunkService.test.ts",
+    "backend/migrations/20261210000000_telemetry_chunk_uploads.sql",
     "app/src/main/java/com/credisafe/mobile/domain/MotionEventDetectorV2.kt",
     "app/src/main/java/com/credisafe/mobile/domain/SustainedOverspeedDetectorV2.kt",
     "backend/migrations/20260829000000_mobility_intelligence_v2_6.sql",
@@ -159,7 +162,32 @@ for rel in required_files:
 
 map_ui = require_text(
     "app/src/main/java/com/credisafe/mobile/OpenMobilityMap.kt",
-    ["MapLibre.getInstance", "BuildConfig.MAP_STYLE_URL", "PolylineOptions"],
+    ["MapLibre.getInstance", "BuildConfig.MAP_STYLE_URL", "PolylineOptions", "OnDidFailLoadingMapListener", "styleStarted", "Retry map"],
+)
+
+telemetry_chunks_api = require_text(
+    "backend/src/services/telemetryChunkService.ts",
+    ["decodeTelemetryChunk", "assembleTelemetryChunks", "MAX_CHUNK_BYTES", "telemetry_assets", "telemetry_upload_chunks"],
+)
+telemetry_chunks_client = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
+    ["chunked(1_000)", "uploadTelemetryChunk", "syncVehicles"],
+)
+telemetry_chunks_tests = require_text(
+    "backend/tests/unit/telemetryChunkService.test.ts",
+    ["rejects a missing chunk", "reassembles chunks in index order", "SHA-256"],
+)
+vehicle_sync_api = require_text(
+    "backend/src/api/v1.ts",
+    ["router.get('/vehicles'", "router.post('/vehicles'", "vehicleResponse", "vehicle_ownership_conflict"],
+)
+vehicle_sync_client = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
+    ['@GET("vehicles")', '@POST("vehicles")', "VehicleUpsertRequest", "TelemetryChunkUploadRequest"],
+)
+vehicle_sync_db = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/Database.kt",
+    ["registration_number", "vehicle_type", "is_primary", "upsertVehicles", "DB_VERSION = 11"],
 )
 
 mobility = require_text(
@@ -248,7 +276,7 @@ workflow = require_text(
 
 web_bridge_api = require_text(
     "backend/src/api/webPlatform.ts",
-    ["router.use(authMiddleware)", "verifyWebRequestSignature", "VALIDATED", "web_account_links"],
+    ["return authMiddleware(req, res, next)", "verifyWebRequestSignature", "router.get('/status'", "router.delete('/link'", "VALIDATED", "web_account_links"],
 )
 
 web_bridge_migration = require_text(
@@ -306,9 +334,9 @@ beta45_workflow = require_text(
     ["VERSION: '2.7.0-beta.4.5'", "CODE: '33'", "Same signing certificate as published Beta 4.4: VERIFIED", "gh release create"],
 )
 
-beta47_workflow = require_text(
-    ".github/workflows/publish-beta4-7.yml",
-    ["VERSION: '2.7.0-beta.4.7'", "CODE: '35'", "Same signing certificate as published Beta 4.6: VERIFIED", "gh release create"],
+beta48_workflow = require_text(
+    ".github/workflows/publish-beta4-8.yml",
+    ["VERSION: '2.7.0-beta.4.8'", "CODE: '36'", "Same signing certificate as published Beta 4.7: VERIFIED", "gh release create"],
 )
 
 sync_manager = require_text(
@@ -325,7 +353,7 @@ trip_upload_regression_test = require_text(
 )
 sync_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
-    ["last_sync_error", "lastSyncError", "DB_VERSION = 10"],
+    ["last_sync_error", "lastSyncError", "DB_VERSION = 11"],
 )
 sync_presentation = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncPresentation.kt",
@@ -396,6 +424,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.7 trip sync recovery verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.8 integrated reliability verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")

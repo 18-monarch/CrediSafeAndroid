@@ -23,3 +23,17 @@ Do not commit `.env`, `local.properties`, `signing.properties`, keystore files, 
 
 
 Beta 4.4 is required for the GPS-derived scoring contract. Older clients do not send locationTimestampMs; their pending journeys cannot earn verified XP under the new backend contract and must be re-recorded after updating. The new client persists GPS-fix time in its local SQLite database and sends it with each telemetry sample. The backend excludes long GPS gaps, rejects impossible jumps and writes the derived distance/duration back to Neon.
+
+
+## Current release — Beta 4.8
+
+- Version: `2.7.0-beta.4.8`
+- Version code: `36`
+- Package: `com.credisafe.mobile`
+- Uploads GPS and sensor evidence as bounded, checksummed, resumable chunks.
+- Reconciles Android vehicles against the same account-owned Neon rows used by the website.
+- Adds map load-state/error feedback and manual retry for MapLibre style failures.
+- Adds safe transaction-stage diagnostics for server trip-finalization errors.
+- Same application ID and signing certificate as Beta 4.7; install over the prior release without clearing app data.
+
+Beta 4.8 replaces the 4.7 installer after its signed release pipeline passes package metadata and certificate-continuity checks.

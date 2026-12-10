@@ -4,8 +4,9 @@ import android.content.Context
 import com.credisafe.mobile.BuildConfig
 import com.credisafe.mobile.data.api.CloudApi
 import com.credisafe.mobile.data.api.EventUpload
-import com.credisafe.mobile.data.api.TelemetryUploadRequest
+import com.credisafe.mobile.data.api.TelemetryChunkUploadRequest
 import com.credisafe.mobile.data.api.TripUploadRequest
+import com.credisafe.mobile.data.api.VehicleUpsertRequest
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -79,18 +80,21 @@ class TripSyncManager(context: Context) {
     }
 
     private fun httpFailure(stage: String, code: Int, rawBody: String): IllegalStateException {
-        val serverMessage = runCatching {
+        val errorDetails = runCatching {
             val root = JSONObject(rawBody)
             val nestedError = root.optJSONObject("error")
-            listOf(
+            val message = listOf(
                 root.optString("message"),
                 nestedError?.optString("message").orEmpty(),
                 nestedError?.optString("code").orEmpty(),
                 root.optString("error"),
             ).firstOrNull { it.isNotBlank() && it != "null" }
-        }.getOrNull()?.take(180)
+            val requestId = root.optString("requestId").takeIf { it.isNotBlank() && it != "null" }
+            listOfNotNull(message?.take(150), requestId?.let { "Reference: $it" }).joinToString(" · ")
+                .takeIf { it.isNotBlank() }
+        }.getOrNull()
 
-        val suffix = serverMessage?.let { ": $it" }.orEmpty()
+        val suffix = errorDetails?.let { ": $it" }.orEmpty()
         return IllegalStateException("$stage (HTTP $code)$suffix".take(360))
     }
 
@@ -186,30 +190,35 @@ class TripSyncManager(context: Context) {
 
                 val samples = db.listSamples(trip.id, userId)
                 if (samples.isNotEmpty()) {
-                    val samplesJson = json.encodeToString(samples)
-                    val compressedData = CompressionUtils.compress(samplesJson)
-                    val sha256 = CompressionUtils.sha256(samplesJson)
-                    val samplingRateHz = if (samples.size > 1) {
-                        val spanSeconds =
-                            (samples.last().timestampMs - samples.first().timestampMs)
-                                .coerceAtLeast(1L) / 1000.0
-                        ((samples.size - 1) / spanSeconds).coerceIn(0.1, 50.0)
-                    } else 0.0
-
-                    val telemetryRequest = TelemetryUploadRequest(
-                        tripId = trip.id,
-                        sampleCount = samples.size,
-                        samplingRateHz = samplingRateHz,
-                        firstTimestamp = samples.first().timestampMs,
-                        lastTimestamp = samples.last().timestampMs,
-                        compression = "GZIP",
-                        contentType = "application/json",
-                        sha256 = sha256,
-                        data = compressedData,
-                    )
-                    val telemetryResponse = api.uploadTelemetry(trip.id, telemetryRequest)
-                    if (!telemetryResponse.isSuccessful) {
-                        throw httpFailure("GPS and sensor upload failed", telemetryResponse)
+                    // Bounded chunks keep each Base64 JSON request below common
+                    // proxy/parser limits. Retries reuse tripId + chunkIndex.
+                    val chunks = samples.chunked(1_000)
+                    chunks.forEachIndexed { index, chunk ->
+                        val chunkJson = json.encodeToString(chunk)
+                        val telemetryRequest = TelemetryChunkUploadRequest(
+                            tripId = trip.id,
+                            chunkIndex = index,
+                            chunkCount = chunks.size,
+                            totalSampleCount = samples.size,
+                            chunkSampleCount = chunk.size,
+                            firstTimestamp = chunk.first().timestampMs,
+                            lastTimestamp = chunk.last().timestampMs,
+                            sha256 = CompressionUtils.sha256(chunkJson),
+                            data = CompressionUtils.compress(chunkJson),
+                        )
+                        val response = api.uploadTelemetryChunk(trip.id, telemetryRequest)
+                        if (!response.isSuccessful) {
+                            throw httpFailure("GPS and sensor chunk ${index + 1}/${chunks.size} failed", response)
+                        }
+                        val acknowledgement = response.body()
+                        if (acknowledgement?.success != true) {
+                            throw IllegalStateException(
+                                acknowledgement?.message ?: "The server did not acknowledge telemetry chunk ${index + 1}."
+                            )
+                        }
+                        if (index == chunks.lastIndex && acknowledgement.complete != true) {
+                            throw IllegalStateException("The server has not assembled the complete GPS and sensor evidence stream yet.")
+                        }
                     }
                 }
 
@@ -291,4 +300,77 @@ class TripSyncManager(context: Context) {
             Result.success(syncedCount)
         }
     }
+
+    /**
+     * Reconciles this device's local vehicles with the canonical Neon registry.
+     * Server rows win on ID conflicts; local-only vehicles are uploaded first.
+     */
+    suspend fun syncVehicles(): Result<Int> {
+        val userId = auth.getUserId()
+            ?: return Result.failure(IllegalStateException("Sign in to sync your vehicles."))
+        if (!auth.hasSessionMaterial()) {
+            return Result.failure(IllegalStateException("Cloud session expired; sign in to sync vehicles."))
+        }
+        return try {
+            val initial = api.listVehicles()
+            if (!initial.isSuccessful) throw httpFailure("Vehicle list download failed", initial)
+            val remote = initial.body().orEmpty()
+            val remoteIds = remote.mapTo(mutableSetOf()) { it.id }
+            val localOnly = db.listVehicles(userId).filterNot { it.id in remoteIds }
+            val canonicalPrimaryExists = remote.any { it.isPrimary }
+            val selectedPrimaryId = if (canonicalPrimaryExists) null
+                else localOnly.firstOrNull { it.isPrimary }?.id
+                    ?: remote.firstOrNull()?.id
+                    ?: localOnly.firstOrNull()?.id
+
+            localOnly.forEach { vehicle ->
+                val response = api.upsertVehicle(
+                    VehicleUpsertRequest(
+                        id = vehicle.id,
+                        make = vehicle.make,
+                        model = vehicle.model,
+                        registrationNumber = vehicle.registrationNumber,
+                        vehicleType = vehicle.vehicleType,
+                        isPrimary = vehicle.id == selectedPrimaryId,
+                    )
+                )
+                if (!response.isSuccessful || response.body()?.id != vehicle.id) {
+                    throw httpFailure("Vehicle upload failed", response)
+                }
+            }
+
+            if (!canonicalPrimaryExists && selectedPrimaryId != null && selectedPrimaryId in remoteIds) {
+                val primary = remote.first { it.id == selectedPrimaryId }
+                val response = api.upsertVehicle(
+                    VehicleUpsertRequest(
+                        id = primary.id,
+                        make = primary.make,
+                        model = primary.model,
+                        registrationNumber = primary.registrationNumber,
+                        vehicleType = primary.vehicleType,
+                        isPrimary = true,
+                    )
+                )
+                if (!response.isSuccessful) throw httpFailure("Primary vehicle synchronization failed", response)
+            }
+
+            val latest = api.listVehicles()
+            if (!latest.isSuccessful) throw httpFailure("Vehicle refresh failed", latest)
+            val authoritativeVehicles = latest.body().orEmpty().map { vehicle ->
+                Vehicle(
+                    id = vehicle.id,
+                    make = vehicle.make,
+                    model = vehicle.model,
+                    registrationNumber = vehicle.registrationNumber,
+                    vehicleType = vehicle.vehicleType,
+                    isPrimary = vehicle.isPrimary,
+                )
+            }
+            db.upsertVehicles(userId, authoritativeVehicles)
+            Result.success(authoritativeVehicles.size)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
 }
