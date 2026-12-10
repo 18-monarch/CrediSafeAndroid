@@ -6,11 +6,13 @@ import { authMiddleware, type AuthRequest } from '../middleware/authMiddleware.j
 import { verifyWebBridgeSignature, verifyWebRequestSignature } from '../services/webBridgeSignature.js';
 
 const router = Router();
-router.use(authMiddleware);
 
+// HMAC-only website access backed by the durable Neon account mapping.
+// Only initial account linking uses an Android bearer token.
 router.use(async (req: AuthRequest, res: Response, next) => {
-  // The initial POST /link uses its own proof because no mapping exists yet.
-  if (req.method === 'POST' && req.path === '/link') return next();
+  if (req.method === 'POST' && req.path === '/link') {
+    return authMiddleware(req, res, next);
+  }
 
   const subject = String(req.header('x-credisafe-web-subject') ?? '');
   const timestamp = String(req.header('x-credisafe-web-timestamp') ?? '');
@@ -18,30 +20,27 @@ router.use(async (req: AuthRequest, res: Response, next) => {
   const signature = String(req.header('x-credisafe-web-signature') ?? '');
   const secret = process.env.CREDISAFE_WEB_LINK_SECRET ?? '';
   const path = req.originalUrl.split('?')[0];
+  const statusOnly = req.method === 'GET' && req.path === '/status';
 
   if (!isUuid(subject) || !isUuid(nonce) || !verifyWebRequestSignature({
-    secret,
-    subject,
-    timestamp,
-    nonce,
-    method: req.method,
-    path,
-    body: req.body ?? {},
-    signature,
+    secret, subject, timestamp, nonce, method: req.method, path,
+    body: req.body ?? {}, signature,
   })) {
     return fail(res, 401, 'invalid_web_request_proof', 'Website request proof is invalid or expired.');
   }
 
   try {
     const link = await db('web_account_links')
-      .where({ supabase_user_id: subject, android_user_id: req.userId!, status: 'ACTIVE' })
+      .where({ supabase_user_id: subject, status: 'ACTIVE' })
       .first();
-    if (!link) return fail(res, 403, 'website_account_mismatch', 'This website identity is not linked to the authenticated Android account.');
-
+    if (!link && !statusOnly) {
+      return fail(res, 409, 'website_account_not_linked', 'Connect your Android account once to enable verified website data.');
+    }
+    req.userId = link?.android_user_id;
     await db('web_link_nonces').insert({
       nonce,
       supabase_user_id: subject,
-      android_user_id: req.userId!,
+      android_user_id: link?.android_user_id ?? null,
       expires_at: new Date(Date.now() + 10 * 60 * 1000),
     });
     await db('web_link_nonces').where('expires_at', '<', new Date(Date.now() - 10 * 60 * 1000)).del();
