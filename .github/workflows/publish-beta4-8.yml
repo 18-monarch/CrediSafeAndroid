@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -Fx 'CREDISAFE_VERSION_CODE=35' gradle.properties
+          grep -Fx 'CREDISAFE_VERSION_CODE=36' gradle.properties
           grep -Fx 'CREDISAFE_VERSION_NAME=2.7.0-beta.4.8' gradle.properties
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "::error::The v$VERSION release already exists. Releases are immutable; increment the version instead."
@@ -172,7 +172,11 @@ jobs:
           - Temporary upload failures can be retried manually using the existing WorkManager queue.
           - Legacy journeys rejected with `gps_fix_timestamp_required` are marked Blocked rather than being retried indefinitely.
           - Trip history and verified reward totals refresh after synchronization completes.
-          - Explicitly serialize the trip classification even when it is ELIGIBLE. This fixes Beta 4.7 requests where the default-valued field could be omitted and the server conservatively stored SUSPICIOUS.
+          - Explicitly serialize the trip classification even when it is ELIGIBLE; the API contract is regression-tested on Android.
+          - Upload GPS and sensor evidence as bounded, checksummed, resumable chunks, then atomically reassemble the complete stream on the server.
+          - Preserve the server's finalization failure stage and safe PostgreSQL diagnostics so a failed verification can be investigated without exposing SQL parameters.
+          - Synchronize Android and website vehicles through the same account-owned Neon records, preserving stable IDs and a single primary vehicle.
+          - Load the OpenFreeMap style once per map view, follow Android lifecycle, and show a retry action when MapLibre reports a load failure.
           - XP and reward points remain server-authoritative; retries reuse the same trip ID and do not create client-side awards.
 
           ## Important
