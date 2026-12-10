@@ -921,11 +921,18 @@ private fun DriveScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: 
             colors = CardDefaults.cardColors(containerColor = Surface1),
             modifier = Modifier.fillMaxWidth().height(220.dp),
         ) {
-            OpenMobilityMap(
-                route = telemetry.route,
-                modifier = Modifier.fillMaxSize(),
-                onMapState = { mapStatus = it },
-            )
+            Column(Modifier.fillMaxSize().padding(9.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("LIVE MAP", color = GreenSoft, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                    Text(mapStatus.uppercase(), color = Muted, fontSize = 9.sp)
+                }
+                Spacer(Modifier.height(6.dp))
+                OpenMobilityMap(
+                    route = telemetry.route,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    onMapState = { mapStatus = it },
+                )
+            }
         }
 
         Card(shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = Surface1), modifier = Modifier.fillMaxWidth()) {
