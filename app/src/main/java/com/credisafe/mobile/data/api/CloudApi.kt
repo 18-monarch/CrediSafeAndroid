@@ -354,6 +354,9 @@ interface CloudApi {
     @POST("trips/{tripId}/complete")
     suspend fun completeTrip(@Path("tripId") tripId: String): Response<UploadResponse>
 
+    @POST("trips/{tripId}/reverify")
+    suspend fun reverifyRejectedTrip(@Path("tripId") tripId: String): Response<UploadResponse>
+
     @GET("trips/{tripId}")
     suspend fun getTripDetails(@Path("tripId") tripId: String): Response<TripUploadRequest>
 
