@@ -174,20 +174,20 @@ export function evaluateXpDecision(
 
   if (distanceM < XP_RULESET_V2.minEligibleDistanceM) {
     if (!reasonCodes.includes('INSUFFICIENT_DISTANCE')) reasonCodes.push('INSUFFICIENT_DISTANCE');
-    ineligibilityReasons.push(`Trip covered ${Math.round(distanceM)}m (minimum required: ${XP_RULESET_V1.minEligibleDistanceM}m).`);
+    ineligibilityReasons.push(`Trip covered ${Math.round(distanceM)}m (minimum required: ${XP_RULESET_V2.minEligibleDistanceM}m).`);
   }
 
-  if (durationMs < XP_RULESET_V1.minEligibleDurationMs) {
+  if (durationMs < XP_RULESET_V2.minEligibleDurationMs) {
     if (!reasonCodes.includes('INSUFFICIENT_DURATION')) reasonCodes.push('INSUFFICIENT_DURATION');
     ineligibilityReasons.push(`Trip duration was ${Math.round(durationMs / 1000)}s (minimum required: 120s).`);
   }
 
-  if (gpsQuality < XP_RULESET_V1.minGpsQualityRatio) {
+  if (gpsQuality < XP_RULESET_V2.minGpsQualityRatio) {
     reasonCodes.push('LOW_TELEMETRY_QUALITY');
     ineligibilityReasons.push(`GPS confidence ratio was ${(gpsQuality * 100).toFixed(0)}% (minimum: 35%).`);
   }
 
-  if (telemetryQuality < XP_RULESET_V1.minTelemetryConfidenceRatio) {
+  if (telemetryQuality < XP_RULESET_V2.minTelemetryConfidenceRatio) {
     if (!reasonCodes.includes('LOW_TELEMETRY_QUALITY')) reasonCodes.push('LOW_TELEMETRY_QUALITY');
     ineligibilityReasons.push(`Telemetry quality was ${(telemetryQuality * 100).toFixed(0)}% (minimum: 35%).`);
   }
@@ -215,7 +215,7 @@ export function evaluateXpDecision(
   }
 
   // v2 callers provide a score rebuilt from stored telemetry evidence.
-  // Omitted argument retains legacy XP_RULESET_V1 golden vectors unchanged.
+  // When supplied, the score is rebuilt from persisted server telemetry evidence.
   const serverSafetyScore =
     verifiedSafetyScore != null && Number.isFinite(verifiedSafetyScore)
       ? clamp(verifiedSafetyScore, 0, 100)
@@ -228,7 +228,7 @@ export function evaluateXpDecision(
       status,
       eligible: false,
       tripId,
-      rulesetVersion: XP_RULESET_V1.version,
+      rulesetVersion: XP_RULESET_V2.version,
       confirmedXp: 0,
       rewardPoints: 0,
       serverSafetyScore,
@@ -245,23 +245,23 @@ export function evaluateXpDecision(
     };
   }
 
-  // --- ELIGIBLE TRIP XP CALCULATION (XP_RULESET_V1) ---
-  const completionBase = XP_RULESET_V1.completionBaseXp;
+  // --- ELIGIBLE TRIP XP CALCULATION (XP_RULESET_V2) ---
+  const completionBase = XP_RULESET_V2.completionBaseXp;
 
-  const safeNormalized = clamp((serverSafetyScore - XP_RULESET_V1.minSafetyScoreForBonus) / XP_RULESET_V1.safetyScoreRange, 0.0, 1.0);
-  const safetyBonus = XP_RULESET_V1.maxSafetyBonusXp * safeNormalized;
+  const safeNormalized = clamp((serverSafetyScore - XP_RULESET_V2.minSafetyScoreForBonus) / XP_RULESET_V2.safetyScoreRange, 0.0, 1.0);
+  const safetyBonus = XP_RULESET_V2.maxSafetyBonusXp * safeNormalized;
 
   const verifiedActiveMinutes = Math.max(0, durationMs / 60000.0);
   const exposureFactor = clamp(
-    Math.sqrt(verifiedActiveMinutes / XP_RULESET_V1.exposureBenchmarkMinutes),
-    XP_RULESET_V1.minExposureFactor,
-    XP_RULESET_V1.maxExposureFactor
+    Math.sqrt(verifiedActiveMinutes / XP_RULESET_V2.exposureBenchmarkMinutes),
+    XP_RULESET_V2.minExposureFactor,
+    XP_RULESET_V2.maxExposureFactor
   );
 
-  const qualityFactor = clamp(telemetryQuality, XP_RULESET_V1.minQualityFactor, XP_RULESET_V1.maxQualityFactor);
+  const qualityFactor = clamp(telemetryQuality, XP_RULESET_V2.minQualityFactor, XP_RULESET_V2.maxQualityFactor);
 
   const rawTripXp = Math.round((completionBase + safetyBonus) * exposureFactor * qualityFactor);
-  const uncappedTripXp = clamp(rawTripXp, XP_RULESET_V1.minConfirmedTripXp, XP_RULESET_V1.maxConfirmedTripXp);
+  const confirmedXp = clamp(rawTripXp, XP_RULESET_V2.minConfirmedTripXp, XP_RULESET_V2.maxConfirmedTripXp);
 
   reasonCodes.push('ELIGIBLE_TRIP');
   if (serverSafetyScore >= 70) reasonCodes.push('SAFE_DRIVING_BONUS');
@@ -291,14 +291,6 @@ export function evaluateXpDecision(
     },
   ];
 
-  if (capReason) {
-    breakdown.push({
-      code: 'cap_adjustment',
-      points: confirmedXp - uncappedTripXp,
-      reason: capReason,
-    });
-  }
-
   breakdown.push({
     code: 'confirmed_total',
     points: confirmedXp,
@@ -309,9 +301,11 @@ export function evaluateXpDecision(
     status: 'CONFIRMED',
     eligible: true,
     tripId,
-    rulesetVersion: XP_RULESET_V1.version,
+    rulesetVersion: XP_RULESET_V2.version,
     confirmedXp,
-    rewardPoints: Math.floor(confirmedXp / 2),
+    // Per-journey point issuance is bounded (maximum 19); there are no
+    // processing-day quotas that can erase rewards when a sync is delayed.
+    rewardPoints: Math.min(19, Math.floor(confirmedXp / 2)),
     serverSafetyScore,
     telemetryConfidence: telemetryQuality,
     reasonCodes: Array.from(new Set(reasonCodes)),
