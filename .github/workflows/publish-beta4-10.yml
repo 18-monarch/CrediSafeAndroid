@@ -206,9 +206,3 @@ jobs:
 
           echo "APK: https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$APK"
 
-
-## Beta 4.10 recovery guarantees
-- Cloud history restoration does not create or estimate XP/reward records.
-- XP and reward balances change only after the server returns its authoritative decision.
-- Cloud finalization reuses each original trip ID and the server's stored telemetry asset.
-- Journeys whose evidence never reached the server remain clearly blocked; a summary row alone is not treated as verification evidence.
