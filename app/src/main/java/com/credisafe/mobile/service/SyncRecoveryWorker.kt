@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.credisafe.mobile.data.AuthManager
+import com.credisafe.mobile.data.CrediSafeDb
 import java.util.concurrent.TimeUnit
 
 /**
@@ -22,7 +23,13 @@ class SyncRecoveryWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        if (!AuthManager(applicationContext).hasSessionMaterial()) {
+        val auth = AuthManager(applicationContext)
+        val userId = auth.getUserId()
+            ?.takeIf { it.isNotBlank() && auth.hasSessionMaterial() }
+            ?: return Result.success()
+
+        // The backstop is intentionally local-only until work is actually needed.
+        if (!CrediSafeDb(applicationContext).hasRetryableSyncTrips(userId)) {
             return Result.success()
         }
 
