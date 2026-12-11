@@ -451,14 +451,14 @@ database_source = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
     ["fun hasRetryableSyncTrips", "sync_status IN ('PENDING', 'FAILED', 'SYNCING')", "SERVER_PENDING", "SERVER_RETRY"],
 )
-retry_query_match = re.search(
-    r"fun hasRetryableSyncTrips\\(.*?readableDatabase\\.rawQuery\\(\\s*\"\"\"(.*?)\"\"\"\\.trimIndent\\(\\)",
-    database_source,
-    re.DOTALL,
-)
-if not retry_query_match:
+method_start = database_source.find("fun hasRetryableSyncTrips(")
+query_call = database_source.find("readableDatabase.rawQuery(", method_start)
+query_start = database_source.find('"""', query_call) + 3 if query_call >= 0 else -1
+query_end = database_source.find('"""', query_start) if query_start >= 3 else -1
+if method_start < 0 or query_call < 0 or query_start < 3 or query_end < 0:
     failures.append("Could not extract the production retryable-trip SQLite query for regression testing.")
 else:
+    retry_query = database_source[query_start:query_end]
     retry_db = sqlite3.connect(":memory:")
     retry_db.execute(
         "CREATE TABLE trips (user_id TEXT, status TEXT, sync_status TEXT, trip_classification TEXT)"
@@ -480,7 +480,6 @@ else:
         "INSERT INTO trips (user_id, status, sync_status, trip_classification) VALUES (?, ?, ?, ?)",
         retry_rows,
     )
-    retry_query = retry_query_match.group(1)
     for owner, expected in [("driver-a", 1), ("driver-b", 1), ("unknown-user", 0), ("", 0)]:
         actual = retry_db.execute(retry_query, (owner,)).fetchone()[0]
         if actual != expected:
