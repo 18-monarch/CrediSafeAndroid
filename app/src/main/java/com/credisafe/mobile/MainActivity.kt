@@ -330,7 +330,13 @@ private fun CrediSafeApp() {
     val telemetry by TripSession.state.collectAsState()
     val localDb = remember { CrediSafeDb(context) }
     LaunchedEffect(auth.getUserId(), telemetry.active) {
-        if (!telemetry.active) localDb.markAbandonedRecordingTrips(auth.getUserId())
+        val userId = auth.getUserId()
+        if (!telemetry.active) localDb.markAbandonedRecordingTrips(userId)
+        // Login can complete without an Activity onResume event. Reconcile as
+        // soon as the authenticated account becomes visible to Compose.
+        if (!userId.isNullOrBlank() && auth.hasSessionMaterial()) {
+            SyncWorker.enqueue(context)
+        }
     }
     var tab by remember {
         mutableStateOf(
