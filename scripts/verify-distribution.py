@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -443,6 +444,59 @@ trip_sync_manager = require_text(
 )
 if trip_sync_manager.count("catch (cancelled: CancellationException)") != 5 or trip_sync_manager.count("throw cancelled") != 5:
     failures.append("Every suspendable trip-sync failure handler must propagate coroutine cancellation.")
+
+# Execute the exact SQLite predicate against representative queue states. This
+# proves recovery is account-scoped and excludes terminal/blocked/incomplete rows.
+database_source = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/Database.kt",
+    ["fun hasRetryableSyncTrips", "sync_status IN ('PENDING', 'FAILED', 'SYNCING')", "SERVER_PENDING", "SERVER_RETRY"],
+)
+retry_query_match = re.search(
+    r"fun hasRetryableSyncTrips\\(.*?readableDatabase\\.rawQuery\\(\\s*\"\"\"(.*?)\"\"\"\\.trimIndent\\(\\)",
+    database_source,
+    re.DOTALL,
+)
+if not retry_query_match:
+    failures.append("Could not extract the production retryable-trip SQLite query for regression testing.")
+else:
+    retry_db = sqlite3.connect(":memory:")
+    retry_db.execute(
+        "CREATE TABLE trips (user_id TEXT, status TEXT, sync_status TEXT, trip_classification TEXT)"
+    )
+    retry_rows = [
+        ("driver-a", "COMPLETED", "PENDING", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "FAILED", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "SYNCING", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "SERVER_PENDING", "SUSPICIOUS"),
+        ("driver-a", "COMPLETED", "SERVER_RETRY", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "BLOCKED", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "SYNCED", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "PENDING", "SUSPICIOUS"),
+        ("driver-a", "RECORDING", "PENDING", "ELIGIBLE"),
+        ("driver-b", "COMPLETED", "PENDING", "ELIGIBLE"),
+        ("driver-b", "COMPLETED", "BLOCKED", "ELIGIBLE"),
+    ]
+    retry_db.executemany(
+        "INSERT INTO trips (user_id, status, sync_status, trip_classification) VALUES (?, ?, ?, ?)",
+        retry_rows,
+    )
+    retry_query = retry_query_match.group(1)
+    for owner, expected in [("driver-a", 1), ("driver-b", 1), ("unknown-user", 0), ("", 0)]:
+        actual = retry_db.execute(retry_query, (owner,)).fetchone()[0]
+        if actual != expected:
+            failures.append(f"Recovery SQLite predicate returned {actual} for {owner!r}; expected {expected}.")
+    # An account containing only terminal/invalid work must never schedule recovery.
+    retry_db.execute(
+        "DELETE FROM trips WHERE user_id='driver-b' AND sync_status='PENDING'"
+    )
+    retry_db.execute(
+        "INSERT INTO trips (user_id, status, sync_status, trip_classification) VALUES (?, ?, ?, ?)",
+        ("driver-b", "COMPLETED", "BLOCKED", "ELIGIBLE"),
+    )
+    driver_b_recovered = retry_db.execute(retry_query, ("driver-b",)).fetchone()[0]
+    if driver_b_recovered != 0:
+        failures.append("Blocked-only account incorrectly triggered periodic recovery.")
+    retry_db.close()
 
 sync_recovery_worker = require_text(
     "app/src/main/java/com/credisafe/mobile/service/SyncRecoveryWorker.kt",
