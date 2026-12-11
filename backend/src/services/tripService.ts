@@ -535,7 +535,9 @@ export async function reverifyRejectedTrip(tripId: string, userId: string) {
   return completeTrip(tripId, userId);
 }
 
-export async function listTrips(userId: string, limit: number = 50) {
+export async function listTrips(userId: string, limit: number = 100, offset: number = 0) {
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 100));
+  const safeOffset = Math.max(0, Math.trunc(offset) || 0);
   return db('trips')
     .select('trips.*')
     // Availability metadata only; never expose compressed GPS/sensor bytes.
@@ -545,7 +547,9 @@ export async function listTrips(userId: string, limit: number = 50) {
     .where({ 'trips.user_id': userId })
     .whereNot({ 'trips.status': 'DISCARDED_NOISE' })
     .orderBy('trips.started_at', 'desc')
-    .limit(limit);
+    .orderBy('trips.id', 'desc')
+    .limit(safeLimit)
+    .offset(safeOffset);
 }
 
 export async function getTripDetails(tripId: string, userId: string) {
