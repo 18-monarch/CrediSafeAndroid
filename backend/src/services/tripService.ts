@@ -537,9 +537,14 @@ export async function reverifyRejectedTrip(tripId: string, userId: string) {
 
 export async function listTrips(userId: string, limit: number = 50) {
   return db('trips')
-    .where({ user_id: userId })
-    .whereNot({ status: 'DISCARDED_NOISE' })
-    .orderBy('started_at', 'desc')
+    .select('trips.*')
+    // Availability metadata only; never expose compressed GPS/sensor bytes.
+    .select(db.raw(
+      'EXISTS (SELECT 1 FROM public.telemetry_assets AS ta WHERE ta.trip_id = trips.id) AS telemetry_available'
+    ))
+    .where({ 'trips.user_id': userId })
+    .whereNot({ 'trips.status': 'DISCARDED_NOISE' })
+    .orderBy('trips.started_at', 'desc')
     .limit(limit);
 }
 
