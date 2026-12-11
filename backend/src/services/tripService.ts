@@ -416,8 +416,6 @@ export async function completeTrip(tripId: string, userId: string) {
       synced_at: new Date(),
     });
 
-    const dailyCapRemaining = Math.max(0, XP_RULESET_V2.dailyTripCompletionCapXp - (dailyXpSoFar + decision.confirmedXp));
-
     return {
       success: true,
       status: decision.status,
