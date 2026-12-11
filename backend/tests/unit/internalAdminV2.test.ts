@@ -68,7 +68,8 @@ test('remote configuration accepts only supported typed values', () => {
   assert.equal(validConfigValue('maintenance_banner', 'Planned maintenance'), true);
   assert.equal(validConfigValue('minimum_android_version', '2.7.0-beta.4.2'), true);
   assert.equal(validConfigValue('minimum_android_version', 'latest'), false);
-  assert.equal(validConfigValue('xp_ruleset_version', 'XP_RULESET_V2'), false);
+  assert.equal(validConfigValue('xp_ruleset_version', 'XP_RULESET_V1'), true);
+  assert.equal(validConfigValue('xp_ruleset_version', 'XP_RULESET_V2'), true);
   assert.equal(validConfigValue('arbitrary_sql', 'DROP TABLE users'), false);
 });
 
