@@ -1198,7 +1198,7 @@ private fun TripDetailDialog(
     trip: TripRecord,
     db: CrediSafeDb,
     userId: String,
-    syncRevision: Long,
+    syncRevision: Int,
     onTripUpdated: () -> Unit,
     onDismiss: () -> Unit,
 ) {
