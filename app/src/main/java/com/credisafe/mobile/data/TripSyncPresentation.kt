@@ -11,6 +11,8 @@ internal fun tripSyncLabel(syncStatus: String): String = when (syncStatus.upperc
     "PENDING" -> "SYNC PENDING"
     "SYNCING" -> "SYNCING"
     "FAILED" -> "SYNC FAILED"
+    "SERVER_PENDING" -> "VERIFYING ON SERVER"
+    "SERVER_RETRY" -> "SERVER RETRY REQUIRED"
     "BLOCKED" -> "SYNC BLOCKED"
     "SYNCED" -> "SYNCED"
     "SKIPPED" -> "NOT SYNCED"
