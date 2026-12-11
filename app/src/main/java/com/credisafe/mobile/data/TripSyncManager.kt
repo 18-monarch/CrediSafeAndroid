@@ -212,8 +212,8 @@ class TripSyncManager(context: Context) {
                 persistAuthoritativeDecision(trip.id, body, trip.safetyScore)
                 finalizedCount++
             } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
+                throw cancelled
+            } catch (error: Exception) {
                 val message = error.message
                     ?.replace(Regex("\\s+"), " ")
                     ?.trim()
