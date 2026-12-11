@@ -686,6 +686,27 @@ class CrediSafeDb(context: Context) :
         return out
     }
 
+    /** Cheap local guard used by the periodic recovery backstop; performs no network work. */
+    fun hasRetryableSyncTrips(userId: String): Boolean {
+        if (userId.isBlank()) return false
+        readableDatabase.rawQuery(
+            """
+            SELECT EXISTS(
+                SELECT 1 FROM trips
+                WHERE user_id=?
+                  AND status='COMPLETED'
+                  AND (
+                    (sync_status IN ('PENDING', 'FAILED', 'SYNCING') AND trip_classification='ELIGIBLE')
+                    OR sync_status IN ('SERVER_PENDING', 'SERVER_RETRY')
+                  )
+            )
+            """.trimIndent(),
+            arrayOf(userId),
+        ).use { cursor ->
+            return cursor.moveToFirst() && cursor.getInt(0) == 1
+        }
+    }
+
     fun getVerifiedProgress(userId: String): VerifiedProgress {
         if (userId.isBlank()) return VerifiedProgress()
         readableDatabase.rawQuery(
