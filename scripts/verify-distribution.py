@@ -367,8 +367,10 @@ beta49_workflow = require_text(
 
 beta410_workflow = require_text(
     ".github/workflows/publish-beta4-10.yml",
-    ["VERSION: '2.7.0-beta.4.10'", "CODE: '38'", "Same signing certificate as published Beta 4.9: VERIFIED", "gh release create"],
+    ["workflow_dispatch", "v2.7.0-beta.4.10 is already published", "Backend-only changes deploy through Render"],
 )
+if "gh release create" in beta410_workflow:
+    failures.append("Published Beta 4.10 publisher must remain retired; backend-only changes must not rebuild or republish an APK.")
 
 sync_manager = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",

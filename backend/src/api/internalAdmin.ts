@@ -526,7 +526,7 @@ export function validConfigValue(key: string, value: unknown): boolean {
   }
   if (key === 'maintenance_banner') return typeof value === 'string' && value.length <= 180;
   if (key === 'minimum_android_version') return typeof value === 'string' && /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(value);
-  if (key === 'xp_ruleset_version') return value === 'XP_RULESET_V1';
+  if (key === 'xp_ruleset_version') return value === 'XP_RULESET_V1' || value === 'XP_RULESET_V2';
   return false;
 }
 
