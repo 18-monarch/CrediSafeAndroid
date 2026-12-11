@@ -386,7 +386,7 @@ server_trip_mapper = require_text(
 )
 server_trip_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
-    ["upsertServerTrips", "getServerPendingTrips", "SERVER_RETRY"],
+    ["upsertServerTrips", "getServerPendingTrips", "SERVER_RETRY", "hasRetryableSyncTrips"],
 )
 trip_upload_contract = require_text(
     "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
@@ -441,6 +441,7 @@ sync_recovery_worker = require_text(
         "setRequiredNetworkType(NetworkType.CONNECTED)",
         "SyncWorker.enqueue(applicationContext)",
         "hasSessionMaterial()",
+        "hasRetryableSyncTrips(userId)",
     ],
 )
 if "api." in sync_recovery_worker or "TripSyncManager(" in sync_recovery_worker:
