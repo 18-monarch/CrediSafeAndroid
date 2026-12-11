@@ -720,7 +720,7 @@ class CrediSafeDb(context: Context) :
         val out = mutableListOf<TripRecord>()
         readableDatabase.query(
             "trips", null, "user_id=? AND status<>'DISCARDED_NOISE'",
-            arrayOf(userId), null, null, "started_at DESC", "100"
+            arrayOf(userId), null, null, "started_at DESC", null
         ).use { c ->
             while (c.moveToNext()) {
                 out += mapTripRecord(c)
