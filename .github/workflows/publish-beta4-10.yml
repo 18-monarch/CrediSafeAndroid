@@ -21,11 +21,11 @@ permissions:
   contents: write
 
 concurrency:
-  group: signed-credisafe-beta-4-9
+  group: signed-credisafe-beta-4-10
   cancel-in-progress: false
 
 jobs:
-  beta4_9:
+  beta4_10:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -Fx 'CREDISAFE_VERSION_CODE=37' gradle.properties
+          grep -Fx 'CREDISAFE_VERSION_CODE=38' gradle.properties
           grep -Fx 'CREDISAFE_VERSION_NAME=2.7.0-beta.4.10' gradle.properties
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "::error::The v$VERSION release already exists. Releases are immutable; increment the version instead."
@@ -117,7 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           TOOLS="$ANDROID_HOME/build-tools/36.0.0"
-          mkdir -p release-output reference-beta4-7
+          mkdir -p release-output reference-beta4-9
           cp app/build/outputs/apk/release/app-release.apk "release-output/$APK"
           cp app/build/outputs/bundle/release/app-release.aab "release-output/$AAB"
 
@@ -130,9 +130,9 @@ jobs:
 
           gh release download v2.7.0-beta.4.9 \
             --pattern 'CrediSafe-2.7.0-beta.4.9.apk' \
-            --dir reference-beta4-7
+            --dir reference-beta4-9
 
-          OLD_CERT="$("$TOOLS/apksigner" verify --print-certs reference-beta4-7/CrediSafe-2.7.0-beta.4.9.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+          OLD_CERT="$("$TOOLS/apksigner" verify --print-certs reference-beta4-9/CrediSafe-2.7.0-beta.4.9.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
           NEW_CERT="$("$TOOLS/apksigner" verify --print-certs "release-output/$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
           test -n "$OLD_CERT"
           test -n "$NEW_CERT"
@@ -162,47 +162,36 @@ jobs:
         run: |
           set -euo pipefail
           cat > RELEASE_NOTES.md <<'EOF'
-          # CrediSafe v2.7.0 Beta 4.9 — Cloud History Restoration and Trip Recovery
+          # CrediSafe v2.7.0 Beta 4.10 — Cloud History Restoration
 
-          This signed Android testing prerelease builds on Beta 4.8 and preserves the same application ID and signing certificate.
+          This signed Android prerelease restores server-owned journey history after reinstall or login, and recovers cloud journeys whose evidence already reached CrediSafe.
 
           ## What's new
+          - Restore authenticated trip summaries from the server into Android SQLite after login, app launch, and foreground resume.
+          - Merge cloud rows in place without replacing parent records or deleting local sensor/event evidence.
+          - Finalize cloud-backed COMPLETED trips from their existing Neon telemetry asset; do not re-upload evidence already on the server.
+          - Distinguish local upload failures from SERVER_PENDING and SERVER_RETRY cloud-verification states.
+          - Retry reconciliation when the app returns to the foreground, with a longer bounded WorkManager retry window.
+          - Show the recheck action only for eligible older GPS-ruleset rejections; current-ruleset rejections remain final.
+          - Format journey status and verified progress from the server's authoritative decision, never from estimated XP/reward values.
 
-- Restores authenticated, server-owned journey history to Android after reinstall/login using the original trip IDs.
-- Finalizes already-uploaded cloud journeys from their Neon telemetry asset without re-uploading GPS evidence that may no longer exist locally.
-- Separates local upload states from SERVER_PENDING and SERVER_RETRY so a cloud-backed trip is never treated as a local upload by mistake.
-- Merges trip snapshots in SQLite without replacing parent rows or deleting local sensor/event children.
-- Re-enqueues a deduplicated reconciliation pass when Android returns to the foreground.
-- Only exposes the recheck action for older GPS rulesets; a rejection already evaluated under the current GPS ruleset remains final.
+          ## Safety and data integrity
+          - Original trip IDs and server telemetry assets are reused; no new trip records are fabricated.
+          - XP and reward points remain exclusively server-authoritative and idempotent.
+          - Local sensor/event child rows are preserved during cloud-history merge.
+          - A summary-only cloud row without a stored telemetry asset is not presented as verified and cannot be finalized without evidence.
 
-          - Trip history now separates local completion from cloud verification with clear Pending, Syncing, Failed, Blocked, Server Confirmed and Server Rejected states.
-          - The last upload error is preserved on the device and shown in journey details instead of being lost.
-          - Temporary upload failures can be retried manually using the existing WorkManager queue.
-          - Legacy journeys rejected with `gps_fix_timestamp_required` are marked Blocked rather than being retried indefinitely.
-          - Trip history and verified reward totals refresh after synchronization completes.
-          - Explicitly serialize the trip classification even when it is ELIGIBLE; the API contract is regression-tested on Android.
-          - Upload GPS and sensor evidence as bounded, checksummed, resumable chunks, then atomically reassemble the complete stream on the server.
-          - Preserve the server's finalization failure stage and safe PostgreSQL diagnostics so a failed verification can be investigated without exposing SQL parameters.
-          - Synchronize Android and website vehicles through the same account-owned Neon records, preserving stable IDs and a single primary vehicle.
-          - Load the OpenFreeMap style once per map view, follow Android lifecycle, and show a retry action when MapLibre reports a load failure.
-          - Fixes PostgreSQL reward-ledger conflict inference so valid trip finalization does not roll back with SQLSTATE 42P10.
-          - Computes GPS coverage against GPS-bearing records, not the mixed-rate GPS/IMU sample total.
-          - Excludes all segments spanning GPS gaps from reward-bearing distance/time; short gaps are diagnostic if overall coverage remains sound, while gaps over 60 seconds and low temporal coverage remain blocking.
-          - Persists the actual server classification, telemetry quality and diagnostic GPS integrity flags.
-          - Adds a secure recheck action for old rejected journeys only when no XP or reward ledger exists; confirmed awards cannot be reprocessed.
-          - XP and reward points remain server-authoritative; retries reuse the same trip ID and do not create client-side awards.
-
-          ## Important
-          - A journey recorded without the GPS-fix timestamps required by the server cannot be repaired by retrying; record a new journey on this app version.
-          - Update over Beta 4.8. Do not uninstall the previous app or clear app storage.
-          - Install this signed prerelease only for the CrediSafe testing pilot.
+          ## Install
+          - Install over Beta 4.9 using the same application ID and signing certificate.
+          - Do not uninstall or clear app data when performing a normal in-place update; local-only recordings are still stored on-device until their evidence has uploaded.
+          - After signing in to the same CrediSafe account, server-owned history is restored automatically.
 
           ## Verification
           - Backend typecheck and unit tests
           - Android unit tests and release APK/AAB build
-          - Distribution preflight
+          - Distribution preflight and dependency audit
           - APK package/version checks
-          - Signing certificate continuity against Beta 4.8
+          - Signing certificate continuity against Beta 4.9
           - SHA-256 checksums for the APK and AAB
           EOF
 
@@ -211,7 +200,7 @@ jobs:
             "release-output/$AAB" \
             release-output/SHA256SUMS.txt \
             --target "$GITHUB_SHA" \
-            --title "CrediSafe v$VERSION — Trip Sync Recovery" \
+            --title "CrediSafe v$VERSION — Cloud History Restoration" \
             --notes-file RELEASE_NOTES.md \
             --prerelease
 
