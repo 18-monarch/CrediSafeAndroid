@@ -96,8 +96,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=37",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.9",
+        "CREDISAFE_VERSION_CODE=38",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.10",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -129,6 +129,8 @@ required_files = [
     "app/src/main/java/com/credisafe/mobile/service/MobilityActivityManager.kt",
     "app/src/main/java/com/credisafe/mobile/service/MobilityActivityReceiver.kt",
     "app/src/main/java/com/credisafe/mobile/data/RoadContextRepository.kt",
+    "app/src/main/java/com/credisafe/mobile/data/ServerTripMapper.kt",
+    "app/src/test/java/com/credisafe/mobile/ServerTripMapperTest.kt",
     "app/src/main/java/com/credisafe/mobile/AccountStatusCard.kt",
     "backend/src/services/accountStatusService.ts",
     "backend/tests/unit/accountStatus.test.ts",
@@ -245,7 +247,7 @@ trip_reverification_client = require_text(
 )
 trip_reverification_ui = require_text(
     "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
-    ["Recheck with current rules", "Recheck journey verification"],
+    ["Recheck with current rules", "Recheck journey verification", "canReverifyRejectedTrip"],
 )
 
 backend_env = require_text(
@@ -359,12 +361,29 @@ beta48_workflow = require_text(
 
 beta49_workflow = require_text(
     ".github/workflows/publish-beta4-9.yml",
-    ["VERSION: '2.7.0-beta.4.9'", "CODE: '37'", "Same signing certificate as published Beta 4.8: VERIFIED", "gh release create"],
+    ["workflow_dispatch", "v2.7.0-beta.4.9 is immutable", "publish-beta4-10.yml"],
+)
+
+beta410_workflow = require_text(
+    ".github/workflows/publish-beta4-10.yml",
+    ["VERSION: '2.7.0-beta.4.10'", "CODE: '38'", "Same signing certificate as published Beta 4.9: VERIFIED", "gh release create"],
 )
 
 sync_manager = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
-    ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount", "encodeDefaults = true", "tripSyncApiJson.asConverterFactory"],
+    ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount", "encodeDefaults = true", "tripSyncApiJson.asConverterFactory", "restoreServerHistory", "finalizeRestoredTrips"],
+)
+server_trip_api = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
+    ["ServerTripDto", "Response<List<ServerTripDto>>"],
+)
+server_trip_mapper = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/ServerTripMapper.kt",
+    ["toTripRecord", "SERVER_PENDING", "telemetryAvailable"],
+)
+server_trip_database = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/Database.kt",
+    ["upsertServerTrips", "getServerPendingTrips", "SERVER_RETRY"],
 )
 trip_upload_contract = require_text(
     "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
@@ -380,7 +399,7 @@ sync_database = require_text(
 )
 sync_presentation = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncPresentation.kt",
-    ['"SYNC FAILED"', '"SYNC BLOCKED"', '"SYNC PENDING"'],
+    ['"SYNC FAILED"', '"SYNC BLOCKED"', '"SYNC PENDING"', '"SERVER_PENDING"', '"SERVER_RETRY"'],
 )
 sync_presentation_tests = require_text(
     "app/src/test/java/com/credisafe/mobile/TripSyncPresentationTest.kt",
@@ -447,6 +466,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.9 integrated reliability verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.10 cloud history restoration verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
