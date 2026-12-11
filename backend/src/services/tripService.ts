@@ -519,6 +519,16 @@ async function reconcileLegacyCappedRewards(userId: string): Promise<void> {
       .andWhere(query => query
         .where('original.reason_code', 'like', '%DAILY_CAP_APPLIED%')
         .orWhere('original.reason_code', 'like', '%WEEKLY_CAP_APPLIED%'))
+      .whereNotExists(function () {
+        this.select(trx.raw('1'))
+          .from('xp_ledger as reconciliation')
+          .whereRaw('reconciliation.user_id = t.user_id')
+          .whereRaw('reconciliation.source_id = t.id')
+          .where({
+            'reconciliation.source_type': 'TRIP_RECONCILIATION',
+            'reconciliation.ruleset_version': LEGACY_REWARD_RECONCILIATION_RULESET,
+          });
+      })
       .orderBy('t.ended_at', 'asc')
       .orderBy('t.id', 'asc')
       .forUpdate('t');
