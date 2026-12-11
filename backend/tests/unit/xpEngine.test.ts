@@ -186,14 +186,14 @@ describe('XP_RULESET_V2 Shared Golden Test Vectors', () => {
   test('Golden Vector 7: XP lower clamp enforced at 5 XP', () => {
     // Uncapped raw: (8 + 0) * 0.75 * 0.70 = 4.2 -> 4. Clamped to min 5 XP.
     const trip = createTrip(50, 120000, 600, 0.35);
-    const decision = evaluateXpDecision(trip, { gps_quality: 0.35 }, [], 0, 0, 0);
+    const decision = evaluateXpDecision(trip, { gps_quality: 0.35 }, []);
     assert.equal(decision.eligible, true);
     assert.equal(decision.confirmedXp, 5); // Clamped to lower bound 5
   });
 
   test('Golden Vector 8: XP upper clamp enforced at 38 XP', () => {
     const trip = createTrip(100, 3600000, 25000, 1.0);
-    const decision = evaluateXpDecision(trip, { gps_quality: 1.0 }, [], 0, 0, 0);
+    const decision = evaluateXpDecision(trip, { gps_quality: 1.0 }, []);
     assert.equal(decision.eligible, true);
     assert.equal(decision.confirmedXp, 38); // Clamped to upper bound 38
   });
