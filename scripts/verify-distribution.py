@@ -98,8 +98,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=38",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.10",
+        "CREDISAFE_VERSION_CODE=39",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.11",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -372,6 +372,26 @@ beta410_workflow = require_text(
 )
 if "gh release create" in beta410_workflow:
     failures.append("Published Beta 4.10 publisher must remain retired; backend-only changes must not rebuild or republish an APK.")
+
+beta411_workflow = require_text(
+    ".github/workflows/publish-beta4-11.yml",
+    [
+        "workflow_dispatch:",
+        "branches: [main]",
+        "VERSION: '2.7.0-beta.4.11'",
+        "CODE: '39'",
+        "CREDISAFE_VERSION_CODE=39",
+        "Same signing certificate as published Beta 4.10: VERIFIED",
+        "gh release download v2.7.0-beta.4.10",
+        "gh release create",
+        "permissions:",
+        "contents: write",
+    ],
+)
+if "refs/heads/main" not in beta411_workflow:
+    failures.append("Beta 4.11 publisher must only run from main.")
+if 'test "$OLD_CERT" = "$NEW_CERT"' not in beta411_workflow:
+    failures.append("Beta 4.11 publisher must enforce signing-certificate continuity before publication.")
 
 sync_manager = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
