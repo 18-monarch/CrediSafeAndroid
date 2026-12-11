@@ -20,14 +20,18 @@ class SyncWorker(
 
     override suspend fun doWork(): Result {
         val manager = TripSyncManager(applicationContext)
-        val result = manager.syncPendingTrips()
-        // Refresh screens after the local trip rows have received any
-        // authoritative server decisions from this sync attempt.
+        val localUpload = manager.syncPendingTrips()
+        val historyRestore = manager.restoreServerHistory()
+        val cloudFinalization = manager.finalizeRestoredTrips()
+
+        // Refresh Home, Trips, Rewards and Profile after every reconciliation pass.
         TripSession.notifySyncFinished()
 
-        if (result.isSuccess) return Result.success()
+        val failure = listOf(localUpload, historyRestore, cloudFinalization)
+            .firstOrNull { it.isFailure }
+        if (failure == null) return Result.success()
 
-        val reason = result.exceptionOrNull()?.message.orEmpty()
+        val reason = failure.exceptionOrNull()?.message.orEmpty()
         if (
             reason.contains("Sign in", ignoreCase = true) ||
             reason.contains("session expired", ignoreCase = true)
@@ -47,7 +51,7 @@ class SyncWorker(
     }
 
     companion object {
-        private const val MAX_RETRY_ATTEMPTS = 5
+        private const val MAX_RETRY_ATTEMPTS = 8
 
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()
@@ -66,7 +70,7 @@ class SyncWorker(
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "credisafe_trip_sync",
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                ExistingWorkPolicy.KEEP,
                 request,
             )
         }

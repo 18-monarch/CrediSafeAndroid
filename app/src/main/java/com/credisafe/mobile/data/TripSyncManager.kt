@@ -6,6 +6,7 @@ import com.credisafe.mobile.data.api.CloudApi
 import com.credisafe.mobile.data.api.EventUpload
 import com.credisafe.mobile.data.api.TelemetryChunkUploadRequest
 import com.credisafe.mobile.data.api.TripUploadRequest
+import com.credisafe.mobile.data.api.UploadResponse
 import com.credisafe.mobile.data.api.VehicleUpsertRequest
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.encodeToString
@@ -104,6 +105,131 @@ class TripSyncManager(context: Context) {
             response.isSuccessful && response.body()?.status == "ok"
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun persistAuthoritativeDecision(
+        tripId: String,
+        body: UploadResponse,
+        fallbackSafetyScore: Int? = null,
+    ) {
+        val xp = body.authoritativeXp
+            ?: throw IllegalStateException("The server did not return an authoritative XP decision.")
+        val points = body.authoritativePoints
+            ?: throw IllegalStateException("The server did not return an authoritative reward decision.")
+        val distanceM = body.authoritativeDistanceM
+            ?: throw IllegalStateException("The server did not return server-derived distance.")
+        val durationMs = body.authoritativeDurationMs
+            ?: throw IllegalStateException("The server did not return server-derived duration.")
+        val eligible = body.eligible
+            ?: throw IllegalStateException("The server did not return an eligibility decision.")
+        val breakdownJson = runCatching { json.encodeToString(body.breakdown) }.getOrDefault("")
+        db.updateAuthoritativeDecision(
+            tripId = tripId,
+            xp = xp,
+            points = points,
+            safetyScore = body.authoritativeSafetyScore ?: fallbackSafetyScore,
+            status = if (eligible) "VALIDATED" else "REJECTED",
+            eligibilityReason = body.eligibilityReason,
+            breakdownJson = breakdownJson,
+            distanceM = distanceM,
+            durationMs = durationMs,
+        )
+    }
+
+    /** Restore authenticated, server-owned journey history after login or reinstall. */
+    suspend fun restoreServerHistory(): Result<Int> {
+        val userId = auth.getUserId()
+            ?: return Result.failure(IllegalStateException("Sign in to restore your CrediSafe journey history."))
+        if (!auth.hasSessionMaterial()) {
+            return Result.failure(IllegalStateException("Cloud session expired; sign in to restore journey history."))
+        }
+        return try {
+            val pageSize = 100
+            val restoredRows = mutableListOf<TripRecord>()
+            var offset = 0
+            while (true) {
+                val response = api.listTrips(limit = pageSize, offset = offset)
+                if (!response.isSuccessful) throw httpFailure("Journey history download failed", response)
+                val page = response.body().orEmpty()
+                val mappedPage = page.mapNotNull { it.toTripRecord() }
+                if (mappedPage.size != page.size) {
+                    throw IllegalStateException("The server returned a journey with an unsupported timestamp; local history was left unchanged.")
+                }
+                restoredRows.addAll(mappedPage)
+                offset += page.size
+                if (page.size < pageSize) break
+            }
+            Result.success(db.upsertServerTrips(userId, restoredRows))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    /**
+     * Verify cloud-backed COMPLETED trips using their existing server telemetry
+     * asset. This path never re-uploads evidence that may no longer exist locally.
+     */
+    suspend fun finalizeRestoredTrips(): Result<Int> {
+        val userId = auth.getUserId()
+            ?: return Result.failure(IllegalStateException("Sign in to verify saved cloud journeys."))
+        if (!auth.hasSessionMaterial()) {
+            return Result.failure(IllegalStateException("Cloud session expired; sign in to verify saved cloud journeys."))
+        }
+        val pending = db.getServerPendingTrips(userId)
+        if (pending.isEmpty()) return Result.success(0)
+
+        var finalizedCount = 0
+        var retryableFailureCount = 0
+        var lastRetryableError: Throwable? = null
+        for (trip in pending) {
+            try {
+                // Keep SERVER_PENDING while the request is in flight. If Android
+                // process death interrupts it, the next worker can safely retry.
+                val response = api.completeTrip(trip.id)
+                val body = response.body()
+                if (!response.isSuccessful || body?.success != true) {
+                    val errorBody = response.errorBody()?.string().orEmpty()
+                    if (response.code() == 409 && errorBody.contains("gps_fix_timestamp_required", ignoreCase = true)) {
+                        db.updateSyncStatus(
+                            trip.id,
+                            "BLOCKED",
+                            "This saved journey uses an older GPS format. Its evidence is preserved, but the server cannot verify it under the current GPS contract.",
+                        )
+                        continue
+                    }
+                    if (!response.isSuccessful) {
+                        throw httpFailure("Saved cloud journey verification failed", response.code(), errorBody)
+                    }
+                    throw IllegalStateException(
+                        body?.message?.takeIf { it.isNotBlank() }
+                            ?: "The server has not confirmed this saved journey yet.",
+                    )
+                }
+                persistAuthoritativeDecision(trip.id, body, trip.safetyScore)
+                finalizedCount++
+            } catch (error: Exception) {
+                val message = error.message
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                    ?.take(400)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: error::class.java.simpleName.ifBlank { "Unknown server verification error" }
+                db.updateSyncStatus(trip.id, "SERVER_RETRY", message)
+                retryableFailureCount++
+                lastRetryableError = error
+            }
+        }
+
+        return if (retryableFailureCount > 0) {
+            Result.failure(
+                IllegalStateException(
+                    "Verified $finalizedCount saved journey(s); $retryableFailureCount cloud journey(s) still need verification.",
+                    lastRetryableError,
+                ),
+            )
+        } else {
+            Result.success(finalizedCount)
         }
     }
 
@@ -239,35 +365,8 @@ class TripSyncManager(context: Context) {
                             ?: "The server did not confirm journey verification."
                     )
                 }
-                // Do not mark the trip synchronized until the server's full,
-                // authoritative decision has been persisted locally.
-                val authoritativeXp = body.authoritativeXp
-                    ?: throw IllegalStateException("Server completed the trip without an authoritative XP decision.")
-                val authoritativePoints = body.authoritativePoints
-                    ?: throw IllegalStateException("Server completed the trip without an authoritative reward decision.")
-                val authoritativeDistanceM = body.authoritativeDistanceM
-                    ?: throw IllegalStateException("Server completed the trip without server-derived distance.")
-                val authoritativeDurationMs = body.authoritativeDurationMs
-                    ?: throw IllegalStateException("Server completed the trip without server-derived duration.")
-                val eligible = body.eligible
-                    ?: throw IllegalStateException("Server completed the trip without an eligibility decision.")
-                val finalStatus = if (eligible) "VALIDATED" else "REJECTED"
-                val breakdownJson = try {
-                    json.encodeToString(body.breakdown)
-                } catch (_: Exception) {
-                    ""
-                }
-                db.updateAuthoritativeDecision(
-                    trip.id,
-                    authoritativeXp,
-                    authoritativePoints,
-                    body.authoritativeSafetyScore ?: trip.safetyScore,
-                    finalStatus,
-                    body.eligibilityReason ?: trip.eligibilityReason,
-                    breakdownJson,
-                    distanceM = authoritativeDistanceM,
-                    durationMs = authoritativeDurationMs,
-                )
+                // Only a complete server decision can change local progression.
+                persistAuthoritativeDecision(trip.id, body, trip.safetyScore)
                 syncedCount++
             } catch (e: Exception) {
                 val message = e.message
