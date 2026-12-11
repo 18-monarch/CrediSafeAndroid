@@ -433,6 +433,17 @@ sync_worker = require_text(
 if "workManager.enqueueUniqueWork(UNIQUE_WORK_NAME, policy, request)" not in sync_worker:
     failures.append("All sync scheduling modes must use the same unique work chain.")
 
+recovery_enqueue = sync_worker.split("fun enqueueForRecovery", 1)[1].split("private fun enqueue", 1)[0]
+if "enqueue(context, ExistingWorkPolicy.KEEP)" not in recovery_enqueue:
+    failures.append("Periodic recovery must not cancel an already-running sync worker.")
+
+trip_sync_manager = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
+    ["import kotlinx.coroutines.CancellationException", "catch (cancelled: CancellationException)", "throw cancelled"],
+)
+if trip_sync_manager.count("catch (cancelled: CancellationException)") != 5 or trip_sync_manager.count("throw cancelled") != 5:
+    failures.append("Every suspendable trip-sync failure handler must propagate coroutine cancellation.")
+
 sync_recovery_worker = require_text(
     "app/src/main/java/com/credisafe/mobile/service/SyncRecoveryWorker.kt",
     [
