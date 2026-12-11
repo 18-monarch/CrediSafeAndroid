@@ -170,6 +170,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Retry reconciliation when the driver returns after network loss.
+        SyncWorker.enqueue(applicationContext)
         permissionRevision += 1
         if (hasLocationPermission() && isLocationServiceEnabled()) {
             permissionPrompt = null
@@ -751,7 +753,7 @@ private fun HomeScreen(modifier: Modifier, telemetry: LiveTelemetry, activity: M
             Text("Earn more.", color = Green, fontSize = 38.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Your results below are based only on trips actually recorded on this phone.",
+                "Your journey history is restored from this CrediSafe account. Only server-validated trips count toward confirmed XP and rewards.",
                 color = Muted,
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
@@ -1147,6 +1149,7 @@ private fun TripsScreen(modifier: Modifier, telemetry: LiveTelemetry, userId: St
             trip = currentSelectedTrip,
             db = db,
             userId = userId,
+            syncRevision = telemetry.syncRevision,
             onTripUpdated = { trips = db.listTrips(userId) },
             onDismiss = { selectedTrip = null },
         )
@@ -1195,6 +1198,7 @@ private fun TripDetailDialog(
     trip: TripRecord,
     db: CrediSafeDb,
     userId: String,
+    syncRevision: Long,
     onTripUpdated: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1208,17 +1212,21 @@ private fun TripDetailDialog(
     LaunchedEffect(trip.id, userId) {
         events = db.listEvents(trip.id, userId)
     }
-    LaunchedEffect(trip.syncStatus) {
-        // Allow another manual attempt after a queued retry actually starts.
+    LaunchedEffect(trip.syncStatus, trip.lastSyncError, syncRevision) {
         if (trip.syncStatus != "PENDING" && trip.syncStatus != "FAILED") {
             retryQueued = false
         }
     }
 
+    val canReverifyRejectedTrip = trip.status == "REJECTED" &&
+        !(trip.engineVersion?.contains("GPS_METRICS_RULESET_V2") ?: false)
+
     val (statusLabel, statusColor) = when {
         trip.status == "INTERRUPTED" -> "INTERRUPTED · NO REWARD" to Warning
         trip.status == "REJECTED" -> "INELIGIBLE" to Error
         trip.isAuthoritative && trip.status == "VALIDATED" -> "SERVER CONFIRMED" to Green
+        trip.syncStatus == "SERVER_PENDING" -> "VERIFYING ON SERVER" to Warning
+        trip.syncStatus == "SERVER_RETRY" -> "SERVER RETRY REQUIRED" to Error
         trip.syncStatus == "SYNCING" -> "SYNCING VERIFICATION" to Warning
         trip.syncStatus == "BLOCKED" -> "SYNC BLOCKED" to Error
         trip.syncStatus == "FAILED" -> "SYNC FAILED" to Error
@@ -1281,7 +1289,7 @@ private fun TripDetailDialog(
                         Text(trip.eligibilityReason!!, color = if (trip.status == "REJECTED") Error else Muted, fontSize = 11.sp, lineHeight = 16.sp)
                     }
                 }
-                if (trip.status == "REJECTED") {
+                if (canReverifyRejectedTrip) {
                     Spacer(Modifier.height(12.dp))
                     DiagnosticSection("Recheck journey verification") {
                         Text(
@@ -1326,7 +1334,7 @@ private fun TripDetailDialog(
                         }
                     }
                 }
-                if (trip.syncStatus in setOf("PENDING", "FAILED", "BLOCKED")) {
+                if (trip.syncStatus in setOf("PENDING", "FAILED", "BLOCKED", "SERVER_PENDING", "SERVER_RETRY")) {
                     Spacer(Modifier.height(12.dp))
                     DiagnosticSection(
                         if (trip.syncStatus == "BLOCKED") "Journey needs a newer app version"
@@ -1334,19 +1342,25 @@ private fun TripDetailDialog(
                     ) {
                         val fallbackMessage = when (trip.syncStatus) {
                             "PENDING" -> "This journey is saved on this device and is waiting to upload."
+                            "SERVER_PENDING" -> "The journey evidence is already saved in your CrediSafe account. The server is evaluating it; no new upload is required."
+                            "SERVER_RETRY" -> "This journey is saved in the cloud, but verification needs another attempt. Its trip ID and evidence are preserved."
                             "BLOCKED" -> "This journey cannot be verified with its recorded GPS data. A retry will not repair missing GPS-fix timestamps."
                             else -> "The last upload attempt failed. Check the reason below, then retry when ready."
                         }
                         Text(
                             trip.lastSyncError ?: fallbackMessage,
-                            color = if (trip.syncStatus == "PENDING") Muted else Error,
+                            color = if (trip.syncStatus == "PENDING" || trip.syncStatus == "SERVER_PENDING") Muted else Error,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
                         )
-                        if (trip.syncStatus == "PENDING" || trip.syncStatus == "FAILED") {
+                        if (trip.syncStatus == "PENDING" || trip.syncStatus == "FAILED" || trip.syncStatus == "SERVER_RETRY") {
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                "Retrying will process this journey and any other pending journeys on this account.",
+                                if (trip.syncStatus == "SERVER_RETRY") {
+                                    "Retrying asks the server to evaluate the saved evidence. It does not create another trip or add client-side rewards."
+                                } else {
+                                    "Retrying will process this journey and any other pending journeys on this account."
+                                },
                                 color = Muted,
                                 fontSize = 10.sp,
                                 lineHeight = 14.sp,
@@ -1365,7 +1379,11 @@ private fun TripDetailDialog(
                             ) {
                                 Icon(Icons.Default.Refresh, null)
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (retryQueued) "Retry queued" else "Retry pending sync")
+                                Text(when {
+                                    trip.syncStatus == "SERVER_RETRY" -> "Retry server verification"
+                                    retryQueued -> "Retry queued"
+                                    else -> "Retry pending sync"
+                                })
                             }
                         }
                     }
