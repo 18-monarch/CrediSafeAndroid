@@ -55,12 +55,27 @@ class SyncWorker(
         internal const val UNIQUE_WORK_NAME = "credisafe_trip_sync"
         private const val MAX_RETRY_ATTEMPTS = 8
 
-        /**
-         * Queue every sync signal behind the active worker instead of dropping it.
-         * Login/manual retry may replace a stale chain so it is not blocked by a
-         * previous authentication failure or retry-exhausted parent.
-         */
-        fun enqueue(context: Context, replaceExisting: Boolean = false) {
+        /** Opportunistic lifecycle trigger: keep an already-running sync as the single owner. */
+        fun enqueue(context: Context) {
+            enqueue(context, ExistingWorkPolicy.KEEP)
+        }
+
+        /** A newly completed trip must get a turn after the current batch finishes. */
+        fun enqueueForCompletedTrip(context: Context) {
+            enqueue(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
+
+        /** A new authenticated session must not inherit a stale failed chain. */
+        fun enqueueAfterLogin(context: Context) {
+            enqueue(context, ExistingWorkPolicy.REPLACE)
+        }
+
+        /** An explicit user retry starts a fresh attempt immediately. */
+        fun enqueueForManualRetry(context: Context) {
+            enqueue(context, ExistingWorkPolicy.REPLACE)
+        }
+
+        private fun enqueue(context: Context, policy: ExistingWorkPolicy) {
             val appContext = context.applicationContext
             val workManager = WorkManager.getInstance(appContext)
 
@@ -81,12 +96,6 @@ class SyncWorker(
                 )
                 .addTag("trip_sync")
                 .build()
-
-            val policy = if (replaceExisting) {
-                ExistingWorkPolicy.REPLACE
-            } else {
-                ExistingWorkPolicy.APPEND_OR_REPLACE
-            }
 
             workManager.enqueueUniqueWork(UNIQUE_WORK_NAME, policy, request)
         }
