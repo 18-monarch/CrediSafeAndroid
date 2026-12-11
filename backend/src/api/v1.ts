@@ -412,10 +412,19 @@ router.get('/trips/:tripId', authMiddleware, async (req: AuthRequest, res) => {
 
 router.get('/trips', authMiddleware, async (req: AuthRequest, res) => {
   try {
-    const trips = await tripService.listTrips(req.userId!);
-    res.json(trips);
+    const requestedLimit = Number(req.query.limit);
+    const requestedOffset = Number(req.query.offset);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.max(1, Math.min(100, Math.trunc(requestedLimit)))
+      : 100;
+    const offset = Number.isFinite(requestedOffset)
+      ? Math.max(0, Math.trunc(requestedOffset))
+      : 0;
+    const trips = await tripService.listTrips(req.userId!, limit, offset);
+    res.set('Cache-Control', 'private, no-store');
+    return res.json(trips);
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    return res.status(500).json({ error: { code: 'server_error', message: err.message } });
   }
 });
 
