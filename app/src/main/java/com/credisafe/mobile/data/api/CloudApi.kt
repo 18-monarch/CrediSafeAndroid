@@ -1,6 +1,7 @@
 package com.credisafe.mobile.data.api
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.json.JsonElement
 import retrofit2.Response
 import retrofit2.http.Body
@@ -299,6 +300,40 @@ data class AppClientStatusResponse(
     val lastSeenAt: String,
 )
 
+@Serializable
+data class ServerTripDto(
+    val id: String,
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String? = null,
+    @SerialName("distance_m") val distanceM: JsonElement? = null,
+    @SerialName("duration_ms") val durationMs: JsonElement? = null,
+    @SerialName("avg_speed_kmh") val avgSpeedKmh: JsonElement? = null,
+    @SerialName("max_speed_kmh") val maxSpeedKmh: JsonElement? = null,
+    @SerialName("gps_quality") val gpsQuality: JsonElement? = null,
+    @SerialName("sensor_quality") val sensorQuality: JsonElement? = null,
+    @SerialName("safety_score") val safetyScore: JsonElement? = null,
+    val xp: JsonElement? = null,
+    @SerialName("reward_points") val rewardPoints: JsonElement? = null,
+    val status: String,
+    @SerialName("eligibility_reason") val eligibilityReason: String? = null,
+    @SerialName("telemetry_quality") val telemetryQuality: JsonElement? = null,
+    @SerialName("anti_gaming_flags_json") val antiGamingFlagsJson: String? = null,
+    @SerialName("engine_version") val engineVersion: String? = null,
+    @SerialName("trip_classification") val tripClassification: String? = null,
+    @SerialName("road_zone_type") val roadZoneType: String? = null,
+    @SerialName("road_name") val roadName: String? = null,
+    @SerialName("road_place_id") val roadPlaceId: String? = null,
+    @SerialName("road_speed_limit_kmh") val roadSpeedLimitKmh: JsonElement? = null,
+    @SerialName("road_context_confidence") val roadContextConfidence: JsonElement? = null,
+    @SerialName("road_context_source") val roadContextSource: String? = null,
+    @SerialName("zone_profile_json") val zoneProfileJson: String? = null,
+    @SerialName("mobility_mode") val mobilityMode: String? = null,
+    @SerialName("mobility_confidence") val mobilityConfidence: JsonElement? = null,
+    @SerialName("mobility_reason") val mobilityReason: String? = null,
+    @SerialName("road_match_ratio") val roadMatchRatio: JsonElement? = null,
+    @SerialName("telemetry_available") val telemetryAvailable: Boolean = false,
+)
+
 interface CloudApi {
     @GET("../health")
     suspend fun checkHealth(): Response<HealthResponse>
@@ -358,10 +393,10 @@ interface CloudApi {
     suspend fun reverifyRejectedTrip(@Path("tripId") tripId: String): Response<UploadResponse>
 
     @GET("trips/{tripId}")
-    suspend fun getTripDetails(@Path("tripId") tripId: String): Response<TripUploadRequest>
+    suspend fun getTripDetails(@Path("tripId") tripId: String): Response<ServerTripDto>
 
     @GET("trips")
-    suspend fun listTrips(): Response<List<TripUploadRequest>>
+    suspend fun listTrips(): Response<List<ServerTripDto>>
 
     @POST("road/context")
     suspend fun getRoadContext(@Body request: RoadContextRequest): Response<RoadContextResponse>
