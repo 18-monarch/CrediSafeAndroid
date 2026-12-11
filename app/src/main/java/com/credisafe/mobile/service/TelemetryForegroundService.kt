@@ -958,7 +958,7 @@ class TelemetryForegroundService : Service(), SensorEventListener {
         liveStream.stop()
 
         if (validity.shouldSync) {
-            SyncWorker.enqueue(applicationContext)
+            SyncWorker.enqueueForCompletedTrip(applicationContext)
         }
 
         db.purgeExpiredDiscardedTrips()

@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -386,7 +387,7 @@ server_trip_mapper = require_text(
 )
 server_trip_database = require_text(
     "app/src/main/java/com/credisafe/mobile/data/Database.kt",
-    ["upsertServerTrips", "getServerPendingTrips", "SERVER_RETRY"],
+    ["upsertServerTrips", "getServerPendingTrips", "SERVER_RETRY", "hasRetryableSyncTrips"],
 )
 trip_upload_contract = require_text(
     "app/src/main/java/com/credisafe/mobile/data/api/CloudApi.kt",
@@ -411,6 +412,113 @@ sync_presentation_tests = require_text(
 sync_ui = require_text(
     "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
     ["Retry pending sync", "telemetry.syncRevision", "SYNC BLOCKED"],
+)
+
+# Background sync must never drop an enqueue received while a worker is active.
+# The one-time chain serializes work; manual retry/login can replace a stale chain.
+sync_worker = require_text(
+    "app/src/main/java/com/credisafe/mobile/service/SyncWorker.kt",
+    [
+        "ExistingWorkPolicy.APPEND_OR_REPLACE",
+        "ExistingWorkPolicy.REPLACE",
+        "ExistingWorkPolicy.KEEP",
+        "SyncRecoveryWorker.ensureScheduled",
+        "fun enqueueForCompletedTrip",
+        "fun enqueueAfterLogin",
+        "fun enqueueForManualRetry",
+        "fun enqueueForRecovery",
+        "setRequiredNetworkType(NetworkType.CONNECTED)",
+        "MAX_RETRY_ATTEMPTS = 8",
+    ],
+)
+if "workManager.enqueueUniqueWork(UNIQUE_WORK_NAME, policy, request)" not in sync_worker:
+    failures.append("All sync scheduling modes must use the same unique work chain.")
+
+recovery_enqueue = sync_worker.split("fun enqueueForRecovery", 1)[1].split("private fun enqueue", 1)[0]
+if "enqueue(context, ExistingWorkPolicy.KEEP)" not in recovery_enqueue:
+    failures.append("Periodic recovery must not cancel an already-running sync worker.")
+
+trip_sync_manager = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
+    ["import kotlinx.coroutines.CancellationException", "catch (cancelled: CancellationException)", "throw cancelled"],
+)
+if trip_sync_manager.count("catch (cancelled: CancellationException)") != 5 or trip_sync_manager.count("throw cancelled") != 5:
+    failures.append("Every suspendable trip-sync failure handler must propagate coroutine cancellation.")
+
+# Execute the exact SQLite predicate against representative queue states. This
+# proves recovery is account-scoped and excludes terminal/blocked/incomplete rows.
+database_source = require_text(
+    "app/src/main/java/com/credisafe/mobile/data/Database.kt",
+    ["fun hasRetryableSyncTrips", "sync_status IN ('PENDING', 'FAILED', 'SYNCING')", "SERVER_PENDING", "SERVER_RETRY"],
+)
+method_start = database_source.find("fun hasRetryableSyncTrips(")
+query_call = database_source.find("readableDatabase.rawQuery(", method_start)
+query_start = database_source.find('"""', query_call) + 3 if query_call >= 0 else -1
+query_end = database_source.find('"""', query_start) if query_start >= 3 else -1
+if method_start < 0 or query_call < 0 or query_start < 3 or query_end < 0:
+    failures.append("Could not extract the production retryable-trip SQLite query for regression testing.")
+else:
+    retry_query = database_source[query_start:query_end]
+    retry_db = sqlite3.connect(":memory:")
+    retry_db.execute(
+        "CREATE TABLE trips (user_id TEXT, status TEXT, sync_status TEXT, trip_classification TEXT)"
+    )
+    retry_rows = [
+        ("driver-a", "COMPLETED", "PENDING", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "FAILED", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "SYNCING", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "SERVER_PENDING", "SUSPICIOUS"),
+        ("driver-a", "COMPLETED", "SERVER_RETRY", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "BLOCKED", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "SYNCED", "ELIGIBLE"),
+        ("driver-a", "COMPLETED", "PENDING", "SUSPICIOUS"),
+        ("driver-a", "RECORDING", "PENDING", "ELIGIBLE"),
+        ("driver-b", "COMPLETED", "PENDING", "ELIGIBLE"),
+        ("driver-b", "COMPLETED", "BLOCKED", "ELIGIBLE"),
+    ]
+    retry_db.executemany(
+        "INSERT INTO trips (user_id, status, sync_status, trip_classification) VALUES (?, ?, ?, ?)",
+        retry_rows,
+    )
+    for owner, expected in [("driver-a", 1), ("driver-b", 1), ("unknown-user", 0), ("", 0)]:
+        actual = retry_db.execute(retry_query, (owner,)).fetchone()[0]
+        if actual != expected:
+            failures.append(f"Recovery SQLite predicate returned {actual} for {owner!r}; expected {expected}.")
+    # An account containing only terminal/invalid work must never schedule recovery.
+    retry_db.execute(
+        "DELETE FROM trips WHERE user_id='driver-b' AND sync_status='PENDING'"
+    )
+    retry_db.execute(
+        "INSERT INTO trips (user_id, status, sync_status, trip_classification) VALUES (?, ?, ?, ?)",
+        ("driver-b", "COMPLETED", "BLOCKED", "ELIGIBLE"),
+    )
+    driver_b_recovered = retry_db.execute(retry_query, ("driver-b",)).fetchone()[0]
+    if driver_b_recovered != 0:
+        failures.append("Blocked-only account incorrectly triggered periodic recovery.")
+    retry_db.close()
+
+sync_recovery_worker = require_text(
+    "app/src/main/java/com/credisafe/mobile/service/SyncRecoveryWorker.kt",
+    [
+        "PeriodicWorkRequestBuilder<SyncRecoveryWorker>",
+        "ExistingPeriodicWorkPolicy.KEEP",
+        "RECOVERY_INTERVAL_HOURS = 6L",
+        "setRequiredNetworkType(NetworkType.CONNECTED)",
+        "SyncWorker.enqueueForRecovery(applicationContext)",
+        "hasSessionMaterial()",
+        "hasRetryableSyncTrips(userId)",
+    ],
+)
+if "api." in sync_recovery_worker or "TripSyncManager(" in sync_recovery_worker:
+    failures.append("The periodic recovery worker must only re-arm the canonical sync worker, not upload independently.")
+
+if "SyncWorker.enqueueAfterLogin(context)" not in sync_ui:
+    failures.append("Successful login must restart a stale or failed sync chain.")
+if "SyncWorker.enqueueForManualRetry(context)" not in sync_ui:
+    failures.append("The explicit manual retry action must restart a stale or failed sync chain.")
+trip_completion_sync = require_text(
+    "app/src/main/java/com/credisafe/mobile/service/TelemetryForegroundService.kt",
+    ["SyncWorker.enqueueForCompletedTrip(applicationContext)"],
 )
 
 web_bridge_workflow = require_text(
@@ -469,6 +577,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.10 cloud history restoration verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.10 cloud history and background sync recovery verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")

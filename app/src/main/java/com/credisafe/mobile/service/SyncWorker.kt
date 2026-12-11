@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
+import com.credisafe.mobile.data.AuthManager
 import com.credisafe.mobile.data.TripSyncManager
 import java.util.concurrent.TimeUnit
 
@@ -51,9 +52,42 @@ class SyncWorker(
     }
 
     companion object {
+        internal const val UNIQUE_WORK_NAME = "credisafe_trip_sync"
         private const val MAX_RETRY_ATTEMPTS = 8
 
+        /** Opportunistic lifecycle trigger: keep an already-running sync as the single owner. */
         fun enqueue(context: Context) {
+            enqueue(context, ExistingWorkPolicy.KEEP)
+        }
+
+        /** A newly completed trip must get a turn after the current batch finishes. */
+        fun enqueueForCompletedTrip(context: Context) {
+            enqueue(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
+
+        /** A new authenticated session must not inherit a stale failed chain. */
+        fun enqueueAfterLogin(context: Context) {
+            enqueue(context, ExistingWorkPolicy.REPLACE)
+        }
+
+        /** An explicit user retry starts a fresh attempt immediately. */
+        fun enqueueForManualRetry(context: Context) {
+            enqueue(context, ExistingWorkPolicy.REPLACE)
+        }
+
+        /** The six-hour backstop restarts terminal work without cancelling an active sync. */
+        fun enqueueForRecovery(context: Context) {
+            enqueue(context, ExistingWorkPolicy.KEEP)
+        }
+
+        private fun enqueue(context: Context, policy: ExistingWorkPolicy) {
+            val appContext = context.applicationContext
+            val workManager = WorkManager.getInstance(appContext)
+
+            if (AuthManager(appContext).hasSessionMaterial()) {
+                SyncRecoveryWorker.ensureScheduled(appContext)
+            }
+
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
@@ -68,11 +102,7 @@ class SyncWorker(
                 .addTag("trip_sync")
                 .build()
 
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                "credisafe_trip_sync",
-                ExistingWorkPolicy.KEEP,
-                request,
-            )
+            workManager.enqueueUniqueWork(UNIQUE_WORK_NAME, policy, request)
         }
     }
 }
