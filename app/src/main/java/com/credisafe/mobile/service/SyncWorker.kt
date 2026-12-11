@@ -75,6 +75,11 @@ class SyncWorker(
             enqueue(context, ExistingWorkPolicy.REPLACE)
         }
 
+        /** The six-hour backstop restarts only when local retryable work remains. */
+        fun enqueueForRecovery(context: Context) {
+            enqueue(context, ExistingWorkPolicy.REPLACE)
+        }
+
         private fun enqueue(context: Context, policy: ExistingWorkPolicy) {
             val appContext = context.applicationContext
             val workManager = WorkManager.getInstance(appContext)
