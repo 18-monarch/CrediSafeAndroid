@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
+import com.credisafe.mobile.data.AuthManager
 import com.credisafe.mobile.data.TripSyncManager
 import java.util.concurrent.TimeUnit
 
@@ -51,9 +52,22 @@ class SyncWorker(
     }
 
     companion object {
+        internal const val UNIQUE_WORK_NAME = "credisafe_trip_sync"
         private const val MAX_RETRY_ATTEMPTS = 8
 
-        fun enqueue(context: Context) {
+        /**
+         * Queue every sync signal behind the active worker instead of dropping it.
+         * Login/manual retry may replace a stale chain so it is not blocked by a
+         * previous authentication failure or retry-exhausted parent.
+         */
+        fun enqueue(context: Context, replaceExisting: Boolean = false) {
+            val appContext = context.applicationContext
+            val workManager = WorkManager.getInstance(appContext)
+
+            if (AuthManager(appContext).hasSessionMaterial()) {
+                SyncRecoveryWorker.ensureScheduled(appContext)
+            }
+
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
@@ -68,11 +82,13 @@ class SyncWorker(
                 .addTag("trip_sync")
                 .build()
 
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                "credisafe_trip_sync",
-                ExistingWorkPolicy.KEEP,
-                request,
-            )
+            val policy = if (replaceExisting) {
+                ExistingWorkPolicy.REPLACE
+            } else {
+                ExistingWorkPolicy.APPEND_OR_REPLACE
+            }
+
+            workManager.enqueueUniqueWork(UNIQUE_WORK_NAME, policy, request)
         }
     }
 }
