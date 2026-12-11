@@ -413,6 +413,43 @@ sync_ui = require_text(
     ["Retry pending sync", "telemetry.syncRevision", "SYNC BLOCKED"],
 )
 
+# Background sync must never drop an enqueue received while a worker is active.
+# The one-time chain serializes work; manual retry/login can replace a stale chain.
+sync_worker = require_text(
+    "app/src/main/java/com/credisafe/mobile/service/SyncWorker.kt",
+    [
+        "ExistingWorkPolicy.APPEND_OR_REPLACE",
+        "ExistingWorkPolicy.REPLACE",
+        "SyncRecoveryWorker.ensureScheduled",
+        "setRequiredNetworkType(NetworkType.CONNECTED)",
+        "MAX_RETRY_ATTEMPTS = 8",
+    ],
+)
+if "ExistingWorkPolicy.KEEP" in sync_worker:
+    failures.append("One-time trip sync must not use KEEP; it can discard a trigger received during an active worker.")
+
+sync_recovery_worker = require_text(
+    "app/src/main/java/com/credisafe/mobile/service/SyncRecoveryWorker.kt",
+    [
+        "PeriodicWorkRequestBuilder<SyncRecoveryWorker>",
+        "ExistingPeriodicWorkPolicy.KEEP",
+        "RECOVERY_INTERVAL_HOURS = 6L",
+        "setRequiredNetworkType(NetworkType.CONNECTED)",
+        "SyncWorker.enqueue(applicationContext)",
+        "hasSessionMaterial()",
+    ],
+)
+if "api." in sync_recovery_worker or "TripSyncManager(" in sync_recovery_worker:
+    failures.append("The periodic recovery worker must only re-arm the canonical sync worker, not upload independently.")
+
+if "replaceExisting = true" not in sync_ui:
+    failures.append("The explicit manual retry action must restart a stale or failed sync chain.")
+if "replaceExisting = true" not in require_text(
+    "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
+    ["SyncWorker.enqueue(context, replaceExisting = true)"],
+):
+    failures.append("Login and manual retry must be able to restart an existing sync chain.")
+
 web_bridge_workflow = require_text(
     ".github/workflows/publish-beta4-4.yml",
     ["VERSION: '2.7.0-beta.4.4'", "CODE: '32'", "BETA_KEYSTORE_BASE64", "Same signing certificate as published Beta 4.3: VERIFIED", "gh release create"],
@@ -469,6 +506,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.10 cloud history restoration verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.10 cloud history and background sync recovery verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
