@@ -1,5 +1,5 @@
-export const XP_RULESET_V1 = {
-  version: 'XP_RULESET_V1',
+export const XP_RULESET_V2 = {
+  version: 'XP_RULESET_V2',
   completionBaseXp: 8.0,
   maxSafetyBonusXp: 22.0,
   minSafetyScoreForBonus: 50.0,
@@ -11,11 +11,6 @@ export const XP_RULESET_V1 = {
   maxQualityFactor: 1.00,
   minConfirmedTripXp: 5,
   maxConfirmedTripXp: 38,
-
-  // Daily & Weekly Caps (UTC)
-  dailyTripCompletionCapXp: 100,
-  weeklyTripCompletionCapXp: 450,
-  maxDailyCompletionAwards: 5,
 
   // Minimum Eligibility Thresholds
   minEligibleDistanceM: 500.0,
@@ -153,9 +148,6 @@ export function evaluateXpDecision(
   trip: any,
   metrics: any,
   events: any[],
-  dailyXpEarnedSoFar: number,
-  dailyCompletionAwardsSoFar: number,
-  weeklyXpEarnedSoFar: number,
   verifiedSafetyScore?: number,
 ): XpDecision {
   const tripId = String(trip.id || '');
@@ -180,7 +172,7 @@ export function evaluateXpDecision(
     ineligibilityReasons.push(trip.eligibility_reason || 'Trip classification requires review.');
   }
 
-  if (distanceM < XP_RULESET_V1.minEligibleDistanceM) {
+  if (distanceM < XP_RULESET_V2.minEligibleDistanceM) {
     if (!reasonCodes.includes('INSUFFICIENT_DISTANCE')) reasonCodes.push('INSUFFICIENT_DISTANCE');
     ineligibilityReasons.push(`Trip covered ${Math.round(distanceM)}m (minimum required: ${XP_RULESET_V1.minEligibleDistanceM}m).`);
   }
@@ -270,27 +262,6 @@ export function evaluateXpDecision(
 
   const rawTripXp = Math.round((completionBase + safetyBonus) * exposureFactor * qualityFactor);
   const uncappedTripXp = clamp(rawTripXp, XP_RULESET_V1.minConfirmedTripXp, XP_RULESET_V1.maxConfirmedTripXp);
-
-  // Calculate daily & weekly cap limits
-  const dailyCapRemaining = Math.max(0, XP_RULESET_V1.dailyTripCompletionCapXp - dailyXpEarnedSoFar);
-  const weeklyCapRemaining = Math.max(0, XP_RULESET_V1.weeklyTripCompletionCapXp - weeklyXpEarnedSoFar);
-
-  let confirmedXp = uncappedTripXp;
-  let capReason = '';
-
-  if (dailyCompletionAwardsSoFar >= XP_RULESET_V1.maxDailyCompletionAwards) {
-    confirmedXp = 0;
-    capReason = `Daily completion award count limit reached (${XP_RULESET_V1.maxDailyCompletionAwards} awards/day).`;
-    reasonCodes.push('DAILY_CAP_APPLIED');
-  } else if (dailyCapRemaining < confirmedXp) {
-    capReason = `Adjusted by daily XP cap (${dailyCapRemaining} XP remaining of ${XP_RULESET_V1.dailyTripCompletionCapXp} daily max).`;
-    confirmedXp = dailyCapRemaining;
-    reasonCodes.push('DAILY_CAP_APPLIED');
-  } else if (weeklyCapRemaining < confirmedXp) {
-    capReason = `Adjusted by weekly XP cap (${weeklyCapRemaining} XP remaining of ${XP_RULESET_V1.weeklyTripCompletionCapXp} weekly max).`;
-    confirmedXp = weeklyCapRemaining;
-    reasonCodes.push('WEEKLY_CAP_APPLIED');
-  }
 
   reasonCodes.push('ELIGIBLE_TRIP');
   if (serverSafetyScore >= 70) reasonCodes.push('SAFE_DRIVING_BONUS');
