@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Authenticator
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -161,6 +162,8 @@ class TripSyncManager(context: Context) {
                 if (page.size < pageSize) break
             }
             Result.success(db.upsertServerTrips(userId, restoredRows))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -208,7 +211,9 @@ class TripSyncManager(context: Context) {
                 }
                 persistAuthoritativeDecision(trip.id, body, trip.safetyScore)
                 finalizedCount++
-            } catch (error: Exception) {
+            } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
                 val message = error.message
                     ?.replace(Regex("\\s+"), " ")
                     ?.trim()
@@ -368,6 +373,8 @@ class TripSyncManager(context: Context) {
                 // Only a complete server decision can change local progression.
                 persistAuthoritativeDecision(trip.id, body, trip.safetyScore)
                 syncedCount++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val message = e.message
                     ?.replace(Regex("\\s+"), " ")
@@ -442,6 +449,8 @@ class TripSyncManager(context: Context) {
                 durationMs = durationMs,
             )
             Result.success(body)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -514,6 +523,8 @@ class TripSyncManager(context: Context) {
             }
             db.upsertVehicles(userId, authoritativeVehicles)
             Result.success(authoritativeVehicles.size)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             Result.failure(error)
         }
