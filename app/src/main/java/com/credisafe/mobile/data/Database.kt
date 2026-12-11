@@ -1,5 +1,6 @@
 package com.credisafe.mobile.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -562,6 +563,127 @@ class CrediSafeDb(context: Context) :
             syncStatus = getStringOrNull(c, "sync_status") ?: "PENDING",
             lastSyncError = getStringOrNull(c, "last_sync_error"),
         )
+    }
+
+    /**
+     * Merge authenticated server snapshots without replacing trip rows.
+     * REPLACE could cascade-delete local telemetry and driving-event children.
+     */
+    fun upsertServerTrips(userId: String, trips: List<TripRecord>): Int {
+        if (userId.isBlank() || trips.isEmpty()) return 0
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        var merged = 0
+        db.beginTransaction()
+        try {
+            trips.forEach { trip ->
+                if (trip.id.isBlank() || trip.startedAt <= 0L) return@forEach
+
+                var exists = false
+                var existingOwner: String? = null
+                var existingSyncStatus: String? = null
+                var existingError: String? = null
+                db.rawQuery(
+                    "SELECT user_id, sync_status, last_sync_error FROM trips WHERE id=?",
+                    arrayOf(trip.id),
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        exists = true
+                        existingOwner = if (cursor.isNull(0)) null else cursor.getString(0)
+                        existingSyncStatus = if (cursor.isNull(1)) null else cursor.getString(1)
+                        existingError = if (cursor.isNull(2)) null else cursor.getString(2)
+                    }
+                }
+
+                // Never reassign an existing UUID from another signed-in user.
+                if (existingOwner != null && existingOwner != userId) return@forEach
+
+                var hasLocalSamples = false
+                if (exists && existingSyncStatus in setOf("PENDING", "FAILED", "SYNCING")) {
+                    db.rawQuery(
+                        "SELECT EXISTS(SELECT 1 FROM sensor_samples WHERE trip_id=?)",
+                        arrayOf(trip.id),
+                    ).use { cursor ->
+                        hasLocalSamples = cursor.moveToFirst() && cursor.getInt(0) == 1
+                    }
+                }
+
+                // Metadata-only server rows may still be uploadable from local evidence.
+                val preserveLocalUpload = hasLocalSamples &&
+                    existingSyncStatus in setOf("PENDING", "FAILED", "SYNCING") &&
+                    trip.status == "COMPLETED" &&
+                    trip.syncStatus == "BLOCKED"
+
+                val values = ContentValues().apply {
+                    put("id", trip.id)
+                    put("client_trip_id", trip.id)
+                    put("user_id", userId)
+                    put("started_at", trip.startedAt)
+                    if (trip.endedAt == null) putNull("ended_at") else put("ended_at", trip.endedAt)
+                    put("distance_m", trip.distanceM)
+                    put("duration_ms", trip.durationMs)
+                    put("avg_speed_kmh", trip.avgSpeedKmh)
+                    put("max_speed_kmh", trip.maxSpeedKmh)
+                    put("gps_quality", trip.gpsQuality)
+                    put("sensor_quality", trip.sensorQuality)
+                    if (trip.safetyScore == null) putNull("safety_score") else put("safety_score", trip.safetyScore)
+                    if (trip.xp == null) putNull("xp") else put("xp", trip.xp)
+                    if (trip.rewardPoints == null) putNull("reward_points") else put("reward_points", trip.rewardPoints)
+                    put("status", trip.status)
+                    if (trip.eligibilityReason == null) putNull("eligibility_reason") else put("eligibility_reason", trip.eligibilityReason)
+                    put("telemetry_quality", trip.telemetryQuality ?: 0.0)
+                    put("anti_gaming_flags_json", trip.antiGamingFlagsJson ?: "[]")
+                    if (trip.engineVersion == null) putNull("engine_version") else put("engine_version", trip.engineVersion)
+                    put("trip_classification", trip.tripClassification)
+                    put("road_zone_type", trip.roadZoneType)
+                    if (trip.roadName == null) putNull("road_name") else put("road_name", trip.roadName)
+                    if (trip.roadPlaceId == null) putNull("road_place_id") else put("road_place_id", trip.roadPlaceId)
+                    if (trip.roadSpeedLimitKmh == null) putNull("road_speed_limit_kmh") else put("road_speed_limit_kmh", trip.roadSpeedLimitKmh)
+                    put("road_context_confidence", trip.roadContextConfidence)
+                    put("road_context_source", trip.roadContextSource)
+                    put("zone_profile_json", trip.zoneProfileJson ?: "{}")
+                    put("mobility_mode", trip.mobilityMode)
+                    put("mobility_confidence", trip.mobilityConfidence)
+                    if (trip.mobilityReason == null) putNull("mobility_reason") else put("mobility_reason", trip.mobilityReason)
+                    put("road_match_ratio", trip.roadMatchRatio)
+                    put("sync_status", if (preserveLocalUpload) existingSyncStatus else trip.syncStatus)
+                    val error = if (preserveLocalUpload) existingError else trip.lastSyncError
+                    if (error == null) putNull("last_sync_error") else put("last_sync_error", error)
+                    put("last_sync_at", now)
+                }
+
+                db.insertWithOnConflict("trips", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+                val updateValues = ContentValues(values).apply {
+                    remove("id")
+                    remove("client_trip_id")
+                }
+                db.update(
+                    "trips",
+                    updateValues,
+                    "id=? AND (user_id=? OR user_id IS NULL)",
+                    arrayOf(trip.id, userId),
+                )
+                merged++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return merged
+    }
+
+    /** Cloud COMPLETED rows with a stored asset can be finalized without re-upload. */
+    fun getServerPendingTrips(userId: String): List<TripRecord> {
+        if (userId.isBlank()) return emptyList()
+        val out = mutableListOf<TripRecord>()
+        readableDatabase.query(
+            "trips", null,
+            "sync_status IN ('SERVER_PENDING', 'SERVER_RETRY') AND status='COMPLETED' AND user_id=?",
+            arrayOf(userId), null, null, "started_at ASC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) out += mapTripRecord(cursor)
+        }
+        return out
     }
 
     fun getVerifiedProgress(userId: String): VerifiedProgress {
