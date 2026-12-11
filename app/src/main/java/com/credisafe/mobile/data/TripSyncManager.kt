@@ -145,12 +145,20 @@ class TripSyncManager(context: Context) {
             return Result.failure(IllegalStateException("Cloud session expired; sign in to restore journey history."))
         }
         return try {
-            val response = api.listTrips()
-            if (!response.isSuccessful) throw httpFailure("Journey history download failed", response)
-            val serverRows = response.body().orEmpty()
-            val restoredRows = serverRows.mapNotNull { it.toTripRecord() }
-            if (restoredRows.size != serverRows.size) {
-                throw IllegalStateException("The server returned a journey with an unsupported timestamp; local history was left unchanged.")
+            val pageSize = 100
+            val restoredRows = mutableListOf<TripRecord>()
+            var offset = 0
+            while (true) {
+                val response = api.listTrips(limit = pageSize, offset = offset)
+                if (!response.isSuccessful) throw httpFailure("Journey history download failed", response)
+                val page = response.body().orEmpty()
+                val mappedPage = page.mapNotNull { it.toTripRecord() }
+                if (mappedPage.size != page.size) {
+                    throw IllegalStateException("The server returned a journey with an unsupported timestamp; local history was left unchanged.")
+                }
+                restoredRows.addAll(mappedPage)
+                offset += page.size
+                if (page.size < pageSize) break
             }
             Result.success(db.upsertServerTrips(userId, restoredRows))
         } catch (error: Exception) {
