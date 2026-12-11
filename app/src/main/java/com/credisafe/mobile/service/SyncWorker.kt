@@ -75,9 +75,9 @@ class SyncWorker(
             enqueue(context, ExistingWorkPolicy.REPLACE)
         }
 
-        /** The six-hour backstop restarts only when local retryable work remains. */
+        /** The six-hour backstop restarts terminal work without cancelling an active sync. */
         fun enqueueForRecovery(context: Context) {
-            enqueue(context, ExistingWorkPolicy.REPLACE)
+            enqueue(context, ExistingWorkPolicy.KEEP)
         }
 
         private fun enqueue(context: Context, policy: ExistingWorkPolicy) {
