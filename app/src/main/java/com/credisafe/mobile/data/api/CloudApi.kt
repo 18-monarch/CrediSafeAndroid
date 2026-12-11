@@ -9,6 +9,7 @@ import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 @Serializable
 data class AuthRequest(
@@ -396,7 +397,7 @@ interface CloudApi {
     suspend fun getTripDetails(@Path("tripId") tripId: String): Response<ServerTripDto>
 
     @GET("trips")
-    suspend fun listTrips(): Response<List<ServerTripDto>>
+    suspend fun listTrips(@Query("limit") limit: Int, @Query("offset") offset: Int): Response<List<ServerTripDto>>
 
     @POST("road/context")
     suspend fun getRoadContext(@Body request: RoadContextRequest): Response<RoadContextResponse>
