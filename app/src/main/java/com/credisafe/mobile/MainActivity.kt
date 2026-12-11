@@ -541,7 +541,7 @@ private fun AuthScreen(auth: AuthManager, onRegister: () -> Unit, onAuthSuccess:
                 scope.launch {
                     val res = auth.login(email, password)
                     if (res.isSuccess) {
-                        SyncWorker.enqueue(context)
+                        SyncWorker.enqueue(context, replaceExisting = true)
                         onAuthSuccess()
                     } else {
                         val e = res.exceptionOrNull()
@@ -674,7 +674,7 @@ private fun RegisterScreen(auth: AuthManager, onLogin: () -> Unit, onAuthSuccess
                 scope.launch {
                     val res = auth.login(email, password, name)
                     if (res.isSuccess) {
-                        SyncWorker.enqueue(context)
+                        SyncWorker.enqueue(context, replaceExisting = true)
                         onAuthSuccess()
                     } else {
                         error = res.exceptionOrNull()?.message ?: "Registration failed"
@@ -1374,7 +1374,7 @@ private fun TripDetailDialog(
                             Spacer(Modifier.height(8.dp))
                             Button(
                                 onClick = {
-                                    SyncWorker.enqueue(context)
+                                    SyncWorker.enqueue(context, replaceExisting = true)
                                     retryQueued = true
                                 },
                                 enabled = !retryQueued,
