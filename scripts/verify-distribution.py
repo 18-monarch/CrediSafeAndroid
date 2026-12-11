@@ -420,13 +420,17 @@ sync_worker = require_text(
     [
         "ExistingWorkPolicy.APPEND_OR_REPLACE",
         "ExistingWorkPolicy.REPLACE",
+        "ExistingWorkPolicy.KEEP",
         "SyncRecoveryWorker.ensureScheduled",
+        "fun enqueueForCompletedTrip",
+        "fun enqueueAfterLogin",
+        "fun enqueueForManualRetry",
         "setRequiredNetworkType(NetworkType.CONNECTED)",
         "MAX_RETRY_ATTEMPTS = 8",
     ],
 )
-if "ExistingWorkPolicy.KEEP" in sync_worker:
-    failures.append("One-time trip sync must not use KEEP; it can discard a trigger received during an active worker.")
+if "workManager.enqueueUniqueWork(UNIQUE_WORK_NAME, policy, request)" not in sync_worker:
+    failures.append("All sync scheduling modes must use the same unique work chain.")
 
 sync_recovery_worker = require_text(
     "app/src/main/java/com/credisafe/mobile/service/SyncRecoveryWorker.kt",
@@ -442,13 +446,14 @@ sync_recovery_worker = require_text(
 if "api." in sync_recovery_worker or "TripSyncManager(" in sync_recovery_worker:
     failures.append("The periodic recovery worker must only re-arm the canonical sync worker, not upload independently.")
 
-if "replaceExisting = true" not in sync_ui:
+if "SyncWorker.enqueueAfterLogin(context)" not in sync_ui:
+    failures.append("Successful login must restart a stale or failed sync chain.")
+if "SyncWorker.enqueueForManualRetry(context)" not in sync_ui:
     failures.append("The explicit manual retry action must restart a stale or failed sync chain.")
-if "replaceExisting = true" not in require_text(
-    "app/src/main/java/com/credisafe/mobile/MainActivity.kt",
-    ["SyncWorker.enqueue(context, replaceExisting = true)"],
-):
-    failures.append("Login and manual retry must be able to restart an existing sync chain.")
+trip_completion_sync = require_text(
+    "app/src/main/java/com/credisafe/mobile/service/TelemetryForegroundService.kt",
+    ["SyncWorker.enqueueForCompletedTrip(applicationContext)"],
+)
 
 web_bridge_workflow = require_text(
     ".github/workflows/publish-beta4-4.yml",
