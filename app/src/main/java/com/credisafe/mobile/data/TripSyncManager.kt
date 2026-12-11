@@ -184,7 +184,8 @@ class TripSyncManager(context: Context) {
         var lastRetryableError: Throwable? = null
         for (trip in pending) {
             try {
-                db.updateSyncStatus(trip.id, "SYNCING")
+                // Keep SERVER_PENDING while the request is in flight. If Android
+                // process death interrupts it, the next worker can safely retry.
                 val response = api.completeTrip(trip.id)
                 val body = response.body()
                 if (!response.isSuccessful || body?.success != true) {
