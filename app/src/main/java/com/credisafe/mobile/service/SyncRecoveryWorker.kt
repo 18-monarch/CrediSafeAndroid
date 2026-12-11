@@ -33,7 +33,7 @@ class SyncRecoveryWorker(
             return Result.success()
         }
 
-        SyncWorker.enqueue(applicationContext)
+        SyncWorker.enqueueForRecovery(applicationContext)
         return Result.success()
     }
 
