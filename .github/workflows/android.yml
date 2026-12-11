@@ -30,7 +30,7 @@ jobs:
           cmdline-tools-version: "15859902"
           packages: "platform-tools"
       - name: Install Android 37 SDK and Build Tools
-        run: android sdk install --canary platforms/android-37 build-tools/36.0.0
+        run: android sdk install --canary platforms/android-37.0 build-tools/36.0.0
       - name: Static verification
         run: python3 scripts/verify-distribution.py
       - run: chmod +x gradlew
