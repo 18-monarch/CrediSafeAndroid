@@ -88,6 +88,8 @@ gradle = require_text(
         "minorApiLevel = 0",
         "CREDISAFE_VERSION_NAME",
         "CREDISAFE_VERSION_CODE",
+        'configValue("CREDISAFE_VERSION_CODE", "39").toIntOrNull() ?: 39',
+        'configValue("CREDISAFE_VERSION_NAME", "2.7.0-beta.4.11")',
         "DISTRIBUTION_CHANNEL",
         "MAP_STYLE_URL",
         "play-services-location",
@@ -98,8 +100,8 @@ gradle = require_text(
 gradle_properties = require_text(
     "gradle.properties",
     [
-        "CREDISAFE_VERSION_CODE=38",
-        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.10",
+        "CREDISAFE_VERSION_CODE=39",
+        "CREDISAFE_VERSION_NAME=2.7.0-beta.4.11",
         "CREDISAFE_API_RELEASE_URL=https://credisafeandroid.onrender.com/v1/",
     ],
 )
@@ -373,6 +375,26 @@ beta410_workflow = require_text(
 if "gh release create" in beta410_workflow:
     failures.append("Published Beta 4.10 publisher must remain retired; backend-only changes must not rebuild or republish an APK.")
 
+beta411_workflow = require_text(
+    ".github/workflows/publish-beta4-11.yml",
+    [
+        "workflow_dispatch:",
+        "branches: [main]",
+        "VERSION: '2.7.0-beta.4.11'",
+        "CODE: '39'",
+        "CREDISAFE_VERSION_CODE=39",
+        "Same signing certificate as published Beta 4.10: VERIFIED",
+        "gh release download v2.7.0-beta.4.10",
+        "gh release create",
+        "permissions:",
+        "contents: write",
+    ],
+)
+if "refs/heads/main" not in beta411_workflow:
+    failures.append("Beta 4.11 publisher must only run from main.")
+if 'test "$OLD_CERT" = "$NEW_CERT"' not in beta411_workflow:
+    failures.append("Beta 4.11 publisher must enforce signing-certificate continuity before publication.")
+
 sync_manager = require_text(
     "app/src/main/java/com/credisafe/mobile/data/TripSyncManager.kt",
     ["NonRetryableTripSyncException", "gps_fix_timestamp_required", '"BLOCKED"', "retryableFailureCount", "encodeDefaults = true", "tripSyncApiJson.asConverterFactory", "restoreServerHistory", "finalizeRestoredTrips"],
@@ -577,6 +599,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.10 cloud history and background sync recovery verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.11 Android distribution and background sync recovery verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
