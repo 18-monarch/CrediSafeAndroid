@@ -88,6 +88,8 @@ gradle = require_text(
         "minorApiLevel = 0",
         "CREDISAFE_VERSION_NAME",
         "CREDISAFE_VERSION_CODE",
+        'configValue("CREDISAFE_VERSION_CODE", "39").toIntOrNull() ?: 39',
+        'configValue("CREDISAFE_VERSION_NAME", "2.7.0-beta.4.11")',
         "DISTRIBUTION_CHANNEL",
         "MAP_STYLE_URL",
         "play-services-location",
@@ -597,6 +599,6 @@ if failures:
         print(" -", failure)
     sys.exit(1)
 
-print("CrediSafe v2.7.0-beta.4.10 cloud history and background sync recovery verification PASSED.")
+print("CrediSafe v2.7.0-beta.4.11 Android distribution and background sync recovery verification PASSED.")
 print("MapLibre + OSM/Valhalla + secure auth + Trip Validity + server authority are present.")
 print("Local config/secrets may exist locally only when untracked and ignored.")
