@@ -1,9 +1,10 @@
 import { type Request, type Response, type NextFunction } from 'express';
-import { verifyToken } from '../auth/authService.js';
+import { verifyToken, type MobilePlatform } from '../auth/authService.js';
 import db from '../db/knex.js';
 
 export interface AuthRequest extends Request {
   userId?: string;
+  platform?: MobilePlatform;
 }
 
 export async function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
@@ -57,12 +58,13 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
     // normal per-device logout invalidate its access token immediately.
     if (decoded.sessionId) {
       const session = await db('auth_refresh_sessions')
-        .select('id')
+        .select('id', 'platform')
         .where({ id: decoded.sessionId, user_id: decoded.userId })
         .whereNull('revoked_at')
         .where('expires_at', '>', new Date())
         .first();
-      if (!session) {
+      const sessionPlatform = String(session?.platform ?? 'ANDROID').toUpperCase();
+      if (!session || sessionPlatform !== decoded.platform) {
         return res.status(401).json({
           error: { code: 'session_revoked', message: 'Your session has expired or been revoked. Please sign in again.' },
         });
@@ -70,6 +72,7 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
     }
 
     req.userId = decoded.userId;
+    req.platform = decoded.platform;
     next();
   } catch {
     return res.status(503).json({
