@@ -9,6 +9,8 @@ This is an additive backend compatibility change. It does **not** enable iOS rew
 - Mobile sign-in accepts an optional `platform` value: `ANDROID` or `IOS`.
 - An omitted value means `ANDROID`, preserving existing Android apps and legacy guest flows.
 - The API stores the selected platform on `auth_refresh_sessions.platform` and includes it in the signed access token.
+- New Android sessions retain the `credisafe-android` JWT audience; new iOS sessions use `credisafe-mobile`.
+- Verification accepts both audiences, preserving already-issued Android access tokens during migration.
 - Refresh retains the platform recorded on the original session. It does not trust a platform value supplied to the refresh endpoint.
 - Auth middleware checks the signed claim against the durable session row.
 - Trip platform is derived from the authenticated session, never from `trip` JSON. The API stores it in `trips.source_platform`.

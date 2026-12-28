@@ -24,6 +24,10 @@ export class AuthError extends Error {
 
 export type MobilePlatform = 'ANDROID' | 'IOS';
 
+export function mobileTokenAudience(platform: MobilePlatform): string {
+  return platform === 'IOS' ? 'credisafe-mobile' : 'credisafe-android';
+}
+
 /**
  * Platform is selected at authentication and persisted with the server session.
  * Omitted values retain the legacy Android behaviour for existing clients.
@@ -76,7 +80,7 @@ function issueToken(
       algorithm: 'HS256',
       subject: userId,
       issuer: 'credisafe-api',
-      audience: 'credisafe-android',
+      audience: mobileTokenAudience(platform),
       expiresIn: TOKEN_TTL_SECONDS,
     },
   );
@@ -362,7 +366,7 @@ export function verifyToken(token: string): VerifiedMobileAccessToken | null {
     const decoded = jwt.verify(token, signingSecret(), {
       algorithms: ['HS256'],
       issuer: 'credisafe-api',
-      audience: 'credisafe-android',
+      audience: ['credisafe-android', 'credisafe-mobile'],
     }) as {
       userId: string;
       sub: string;

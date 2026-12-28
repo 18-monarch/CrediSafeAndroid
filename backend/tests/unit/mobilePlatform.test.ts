@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AuthError, normalizeMobilePlatform, sessionPlatformMatchesToken } from '../../src/auth/authService.js';
+import { AuthError, mobileTokenAudience, normalizeMobilePlatform, sessionPlatformMatchesToken } from '../../src/auth/authService.js';
 import { assertLiveTripWriterMatches, LiveTripAccessError } from '../../src/services/tripPlatformGuard.js';
 
 test('legacy clients without a platform remain Android', () => {
@@ -55,4 +55,9 @@ test('live stream updates stay bound to the original owner and platform', () => 
     ),
     (error: unknown) => error instanceof LiveTripAccessError && error.status === 404,
   );
+});
+
+test('legacy Android and new iOS sessions use compatible distinct JWT audiences', () => {
+  assert.equal(mobileTokenAudience('ANDROID'), 'credisafe-android');
+  assert.equal(mobileTokenAudience('IOS'), 'credisafe-mobile');
 });
