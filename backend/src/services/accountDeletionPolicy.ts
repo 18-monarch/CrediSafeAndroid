@@ -22,3 +22,9 @@ export function validateAccountDeletionConfirmation(value: unknown): void {
 export function isActiveAdminMembership(status: unknown): boolean {
   return status === 'ACTIVE';
 }
+
+/** Suspended users may still submit a signed, authenticated account deletion request. */
+export function isAccountDeletionRequest(method: unknown, path: unknown): boolean {
+  return String(method ?? '').toUpperCase() === 'POST' &&
+    String(path ?? '').split('?')[0].replace(/\\/+$/, '') === '/account/delete';
+}

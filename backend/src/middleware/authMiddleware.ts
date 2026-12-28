@@ -1,6 +1,7 @@
 import { type Request, type Response, type NextFunction } from 'express';
 import { verifyToken, sessionPlatformMatchesToken, type MobilePlatform } from '../auth/authService.js';
 import db from '../db/knex.js';
+import { isAccountDeletionRequest } from '../services/accountDeletionPolicy.js';
 
 export interface AuthRequest extends Request {
   userId?: string;
@@ -37,7 +38,7 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
         error: { code: 'unauthorized', message: 'Account is no longer available.' },
       });
     }
-    if (user.account_status === 'SUSPENDED') {
+    if (user.account_status === 'SUSPENDED' && !isAccountDeletionRequest(req.method, req.path)) {
       return res.status(403).json({
         error: { code: 'account_suspended', message: 'This account is suspended. Contact CrediSafe support.' },
       });

@@ -23,16 +23,13 @@ export async function deleteAccount(
 
   const result = await db.transaction(async trx => {
     const account = await trx('users')
-      .select('id', 'password_hash', 'account_type', 'account_status')
+      .select('id', 'password_hash', 'account_type')
       .where({ id: userId })
       .forUpdate()
       .first();
 
     if (!account) {
       throw new AccountDeletionError(404, 'account_not_found', 'This account no longer exists.');
-    }
-    if (account.account_status === 'SUSPENDED') {
-      throw new AccountDeletionError(403, 'account_suspended', 'Contact CrediSafe support to delete a suspended account.');
     }
 
     // Never allow self-service deletion to remove the last administrative
