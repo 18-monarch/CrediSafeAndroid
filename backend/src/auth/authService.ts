@@ -334,7 +334,7 @@ export async function createSession(
   }
 
   if (!user) throw new Error('Account creation did not produce a user record.');
-  return issueSession(user.id, deviceId);
+  return issueSession(user.id, deviceId, platform);
 }
 
 export function verifyToken(token: string) {
