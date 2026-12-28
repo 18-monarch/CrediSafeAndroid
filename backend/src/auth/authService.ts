@@ -337,7 +337,15 @@ export async function createSession(
   return issueSession(user.id, deviceId, platform);
 }
 
-export function verifyToken(token: string) {
+type VerifiedMobileAccessToken = {
+  userId: string;
+  sub: string;
+  sessionId?: string;
+  sessionVersion?: number;
+  platform: MobilePlatform;
+};
+
+export function verifyToken(token: string): VerifiedMobileAccessToken | null {
   try {
     const decoded = jwt.verify(token, signingSecret(), {
       algorithms: ['HS256'],
@@ -351,10 +359,8 @@ export function verifyToken(token: string) {
       platform?: string;
     };
     // Existing Android tokens predate the platform claim; preserve them as Android.
-    return {
-      ...decoded,
-      platform: decoded.platform === 'IOS' ? 'IOS' : 'ANDROID',
-    };
+    const platform: MobilePlatform = decoded.platform === 'IOS' ? 'IOS' : 'ANDROID';
+    return { ...decoded, platform };
   } catch {
     return null;
   }
