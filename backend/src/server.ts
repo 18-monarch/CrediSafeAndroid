@@ -46,6 +46,8 @@ app.get('/health', async (_req, res) => {
         VALUES
           ('users', 'id'),
           ('users', 'name'),
+          ('auth_refresh_sessions', 'platform'),
+          ('trips', 'source_platform'),
           ('users', 'city'),
           ('users', 'total_xp'),
           ('users', 'total_points'),
@@ -118,7 +120,10 @@ app.get('/health', async (_req, res) => {
     `);
     const row = result.rows?.[0];
     const missingColumns = Array.isArray(row?.missing_columns) ? row.missing_columns : [];
-    const authReady = Boolean(row?.users_table && row?.refresh_sessions_table);
+    const platformColumnsReady = !missingColumns.some((column: string) =>
+      column === 'auth_refresh_sessions.platform' || column === 'trips.source_platform'
+    );
+    const authReady = Boolean(row?.users_table && row?.refresh_sessions_table) && platformColumnsReady;
     const webAccountDataReady = missingColumns.length === 0;
 
     if (!webAccountDataReady) {
@@ -134,6 +139,7 @@ app.get('/health', async (_req, res) => {
         status: 'degraded',
         database: 'ok',
         authReady: false,
+        platformColumnsReady,
         webAccountDataReady,
         version: '2.7.0',
       });
@@ -143,6 +149,7 @@ app.get('/health', async (_req, res) => {
       status: 'ok',
       database: 'ok',
       authReady: true,
+      platformColumnsReady,
       webAccountDataReady,
       version: '2.7.0',
     });
