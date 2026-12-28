@@ -9,6 +9,10 @@ const user = {
   account_type: 'password',
   account_status: 'ACTIVE',
   created_at: '2026-12-01T10:00:00.000Z',
+  total_xp: 725,
+  total_points: 94,
+  current_level: 4,
+  verified_trip_count: 31,
 };
 
 test('returns the signed-in identity and active website link without exposing the website subject', () => {
@@ -26,6 +30,12 @@ test('returns the signed-in identity and active website link without exposing th
       accountType: 'PASSWORD',
       status: 'ACTIVE',
       createdAt: '2026-12-01T10:00:00.000Z',
+    },
+    progression: {
+      totalXp: 725,
+      rewardPoints: 94,
+      currentLevel: 4,
+      verifiedTripCount: 31,
     },
     website: {
       linked: true,
