@@ -9,7 +9,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import db from './db/knex.js';
 import v1Router from './api/v1.js';
 import { internalAdminRouter } from './api/internalAdmin.js';
-import { verifyToken } from './auth/authService.js';
+import { verifyToken, sessionPlatformMatchesToken, type MobilePlatform } from './auth/authService.js';
 import { updateLiveTrip, endLiveTrip } from './sync/liveStore.js';
 
 dotenv.config();
@@ -46,6 +46,8 @@ app.get('/health', async (_req, res) => {
         VALUES
           ('users', 'id'),
           ('users', 'name'),
+          ('auth_refresh_sessions', 'platform'),
+          ('trips', 'source_platform'),
           ('users', 'city'),
           ('users', 'total_xp'),
           ('users', 'total_points'),
@@ -118,7 +120,10 @@ app.get('/health', async (_req, res) => {
     `);
     const row = result.rows?.[0];
     const missingColumns = Array.isArray(row?.missing_columns) ? row.missing_columns : [];
-    const authReady = Boolean(row?.users_table && row?.refresh_sessions_table);
+    const platformColumnsReady = !missingColumns.some((column: string) =>
+      column === 'auth_refresh_sessions.platform' || column === 'trips.source_platform'
+    );
+    const authReady = Boolean(row?.users_table && row?.refresh_sessions_table) && platformColumnsReady;
     const webAccountDataReady = missingColumns.length === 0;
 
     if (!webAccountDataReady) {
@@ -134,6 +139,7 @@ app.get('/health', async (_req, res) => {
         status: 'degraded',
         database: 'ok',
         authReady: false,
+        platformColumnsReady,
         webAccountDataReady,
         version: '2.7.0',
       });
@@ -143,6 +149,7 @@ app.get('/health', async (_req, res) => {
       status: 'ok',
       database: 'ok',
       authReady: true,
+      platformColumnsReady,
       webAccountDataReady,
       version: '2.7.0',
     });
@@ -204,12 +211,12 @@ server.on('upgrade', async (request, socket, head) => {
       }
       if (decoded.sessionId) {
         const activeSession = await db('auth_refresh_sessions')
-          .select('id')
+          .select('id', 'platform')
           .where({ id: decoded.sessionId, user_id: decoded.userId })
           .whereNull('revoked_at')
           .where('expires_at', '>', new Date())
           .first();
-        if (!activeSession) {
+        if (!activeSession || !sessionPlatformMatchesToken(activeSession.platform, decoded.platform)) {
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
           socket.destroy();
           return;
@@ -222,20 +229,26 @@ server.on('upgrade', async (request, socket, head) => {
     }
 
     wss.handleUpgrade(request, socket, head, (ws) => {
-      wss.emit('connection', ws, request, tripId, decoded.userId);
+      wss.emit('connection', ws, request, tripId, decoded.userId, decoded.platform);
     });
   } else {
     socket.destroy();
   }
 });
 
-wss.on('connection', (ws: WebSocket, _request: any, tripId: string, userId: string) => {
+wss.on('connection', (
+  ws: WebSocket,
+  _request: any,
+  tripId: string,
+  userId: string,
+  platform: MobilePlatform,
+) => {
   console.log(`Live stream connected: Trip ${tripId} by User ${userId}`);
 
   ws.on('message', (data) => {
     try {
       const frame = JSON.parse(data.toString());
-      updateLiveTrip(tripId, userId, frame);
+      updateLiveTrip(tripId, userId, frame, platform);
     } catch (err) {
       console.error('Invalid live frame', err);
     }

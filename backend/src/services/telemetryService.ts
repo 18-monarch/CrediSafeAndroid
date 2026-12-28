@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import zlib from 'zlib';
 import db from '../db/knex.js';
+import { assertTripPlatformMatchesSession, type TripSourcePlatform } from './tripPlatformGuard.js';
 
 export interface TelemetryUploadRequest {
   tripId: string;
@@ -22,9 +23,14 @@ function invalid(message: string): never {
   throw new Error(`Invalid telemetry: ${message}`);
 }
 
-export async function processTelemetry(userId: string, req: TelemetryUploadRequest) {
+export async function processTelemetry(
+  userId: string,
+  req: TelemetryUploadRequest,
+  sourcePlatform: TripSourcePlatform = 'ANDROID',
+) {
   const trip = await db('trips').where({ id: req.tripId, user_id: userId }).first();
   if (!trip) throw new Error('Trip not found or unauthorized');
+  assertTripPlatformMatchesSession(trip.source_platform, sourcePlatform);
 
   if (!Number.isInteger(req.sampleCount) || req.sampleCount < 1 || req.sampleCount > MAX_SAMPLES) {
     invalid('sampleCount is outside the accepted range');

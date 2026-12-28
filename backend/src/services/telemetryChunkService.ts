@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import db from '../db/knex.js';
+import { assertTripPlatformMatchesSession, type TripSourcePlatform } from './tripPlatformGuard.js';
 
 export interface TelemetryChunkUploadRequest {
   tripId: string;
@@ -196,7 +197,11 @@ export function assembleTelemetryChunks(rows: Array<{
   };
 }
 
-export async function processTelemetryChunk(userId: string, request: TelemetryChunkUploadRequest) {
+export async function processTelemetryChunk(
+  userId: string,
+  request: TelemetryChunkUploadRequest,
+  sourcePlatform: TripSourcePlatform = 'ANDROID',
+) {
   const decoded = decodeTelemetryChunk(request);
   return db.transaction(async trx => {
     const trip = await trx('trips')
@@ -204,6 +209,7 @@ export async function processTelemetryChunk(userId: string, request: TelemetryCh
       .forUpdate()
       .first();
     if (!trip) throw new TelemetryChunkError(404, 'trip_not_found', 'Journey not found.');
+    assertTripPlatformMatchesSession(trip.source_platform, sourcePlatform);
 
     // Clean abandoned partial uploads only when a new manifest starts.
     if (decoded.index === 0) {

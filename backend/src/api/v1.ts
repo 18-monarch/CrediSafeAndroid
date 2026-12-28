@@ -12,8 +12,11 @@ import { issueRoadLimitProof } from '../services/roadLimitProof.js';
 import webPlatformRouter from './webPlatform.js';
 import { buildAccountStatusPayload } from '../services/accountStatusService.js';
 import { normalizeAndroidAppStatus } from '../services/androidAppStatus.js';
+import { deleteAccount, AccountDeletionError } from '../services/accountDeletionService.js';
+import { TripPlatformConflictError } from '../services/tripPlatformGuard.js';
 
 import { getLiveTrips, updateLiveTrip } from '../sync/liveStore.js';
+import { LiveTripAccessError } from '../services/tripPlatformGuard.js';
 
 const router = Router();
 router.use('/web', webPlatformRouter);
@@ -21,9 +24,9 @@ router.use('/web', webPlatformRouter);
 // 1. Auth
 router.post('/auth/session', async (req, res) => {
   try {
-    const { deviceId, email, password, name } = req.body || {};
+    const { deviceId, email, password, name, platform } = req.body || {};
     if (!deviceId) return res.status(400).json({ error: { code: 'invalid_request', message: 'deviceId is required' } });
-    const session = await createSession(deviceId as string, email as string, password as string, name as string);
+    const session = await createSession(deviceId as string, email as string, password as string, name as string, platform);
     res.json(session);
   } catch (err: any) {
     if (err instanceof AuthError) {
@@ -97,6 +100,11 @@ router.get('/config', authMiddleware, async (_req: AuthRequest, res) => {
 
 // Record the installed Android build when the authenticated app checks its account status.
 router.post('/account/app-status', authMiddleware, async (req: AuthRequest, res) => {
+  if (req.platform !== 'ANDROID') {
+    return res.status(403).json({
+      error: { code: 'platform_not_supported', message: 'This app-status endpoint is reserved for Android clients.' },
+    });
+  }
   const appStatus = normalizeAndroidAppStatus(req.body);
   if (!appStatus) {
     return res.status(422).json({
@@ -138,11 +146,49 @@ router.post('/account/app-status', authMiddleware, async (req: AuthRequest, res)
 
 // Read-only identity and explicit website-link status for the authenticated Android account.
 // The user ID is always taken from the verified bearer token, never from query/body input.
+// Explicit self-service account deletion. Account ownership is derived only
+// from the authenticated bearer; the request body cannot select another user.
+router.post('/account/delete', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const result = await deleteAccount(
+      req.userId!,
+      req.body?.confirmation,
+      req.body?.password,
+    );
+    res.set('Cache-Control', 'no-store');
+    return res.json(result);
+  } catch (error: any) {
+    if (error instanceof AccountDeletionError) {
+      return res.status(error.status).json({
+        error: { code: error.code, message: error.message },
+      });
+    }
+    const requestId = randomUUID();
+    console.error('[account/delete] failed', {
+      requestId,
+      name: error instanceof Error ? error.name : typeof error,
+      code: typeof error?.code === 'string' ? error.code : undefined,
+      constraint: typeof error?.constraint === 'string' ? error.constraint : undefined,
+      table: typeof error?.table === 'string' ? error.table : undefined,
+    });
+    return res.status(503).json({
+      error: {
+        code: 'account_deletion_unavailable',
+        message: 'Account deletion could not be completed. No account data was intentionally removed; retry later or contact support.',
+      },
+      requestId,
+    });
+  }
+});
+
 router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
   try {
     const userId = req.userId!;
     const account = await db('users')
-      .select('id', 'name', 'email', 'account_type', 'account_status', 'created_at')
+      .select(
+        'id', 'name', 'email', 'account_type', 'account_status', 'created_at',
+        'total_xp', 'total_points', 'current_level',
+      )
       .where({ id: userId })
       .first();
     if (!account) {
@@ -151,13 +197,22 @@ router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
       });
     }
 
-    const link = await db('web_account_links')
-      .select('linked_at', 'imported_vehicle_count')
-      .where({ android_user_id: userId, status: 'ACTIVE' })
-      .first();
+    const [link, verifiedCount] = await Promise.all([
+      db('web_account_links')
+        .select('linked_at', 'imported_vehicle_count')
+        .where({ android_user_id: userId, status: 'ACTIVE' })
+        .first(),
+      db('trips')
+        .where({ user_id: userId, status: 'VALIDATED' })
+        .count({ count: '*' })
+        .first(),
+    ]);
 
     res.set('Cache-Control', 'private, no-store');
-    return res.json(buildAccountStatusPayload(account, link ?? null));
+    return res.json(buildAccountStatusPayload({
+      ...account,
+      verified_trip_count: verifiedCount?.count ?? 0,
+    }, link ?? null));
   } catch {
     return res.status(503).json({
       error: { code: 'account_status_unavailable', message: 'Account status is temporarily unavailable.' },
@@ -246,7 +301,7 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
           user_id: req.userId!,
           ...values,
           verification_status: 'UNVERIFIED',
-          source_platform: 'ANDROID',
+          source_platform: req.platform ?? 'ANDROID',
         });
       }
     });
@@ -270,10 +325,20 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
 // 2. Trips
 router.post('/trips', authMiddleware, async (req: AuthRequest, res) => {
   try {
-    const result = await tripService.createOrUpdateTrip(req.userId!, req.body);
+    const result = await tripService.createOrUpdateTrip(
+      req.userId!,
+      req.body,
+      req.platform ?? 'ANDROID',
+    );
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return res.status(status).json({
+      error: {
+        code: status === 409 ? 'trip_platform_conflict' : 'server_error',
+        message: status === 409 ? 'This journey belongs to a different authenticated platform.' : err.message,
+      },
+    });
   }
 });
 
@@ -282,9 +347,12 @@ router.post('/live/trips/:tripId/frames', authMiddleware, async (req: AuthReques
   try {
     const tripId = req.params.tripId as string;
     if (!tripId) throw new Error('tripId is required');
-    await updateLiveTrip(tripId, req.userId!, req.body);
+    await updateLiveTrip(tripId, req.userId!, req.body, req.platform ?? 'ANDROID');
     res.json({ success: true });
   } catch (err: any) {
+    if (err instanceof LiveTripAccessError) {
+      return res.status(err.status).json({ error: { code: err.code, message: err.message } });
+    }
     res.status(500).json({ error: { code: 'server_error', message: err.message } });
   }
 });
@@ -293,10 +361,11 @@ router.post('/trips/:tripId/events', authMiddleware, async (req: AuthRequest, re
   try {
     const tripId = req.params.tripId as string;
     if (!tripId) throw new Error('tripId is required');
-    await tripService.uploadEvents(tripId, req.userId!, req.body);
+    await tripService.uploadEvents(tripId, req.userId!, req.body, req.platform ?? 'ANDROID');
     res.json({ success: true, message: 'Events uploaded' });
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return res.status(status).json({ error: { code: status === 409 ? 'trip_platform_conflict' : 'server_error', message: err.message } });
   }
 });
 
@@ -306,10 +375,11 @@ router.post('/trips/:tripId/telemetry', authMiddleware, async (req: AuthRequest,
     if (!tripId || req.body?.tripId !== tripId) {
       return res.status(400).json({ error: { code: 'trip_id_mismatch', message: 'Path and payload trip IDs must match.' } });
     }
-    const result = await telemetryService.processTelemetry(req.userId!, req.body);
+    const result = await telemetryService.processTelemetry(req.userId!, req.body, req.platform ?? 'ANDROID');
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return res.status(status).json({ error: { code: status === 409 ? 'trip_platform_conflict' : 'server_error', message: err.message } });
   }
 });
 
@@ -319,9 +389,12 @@ router.post('/trips/:tripId/telemetry/chunks', authMiddleware, async (req: AuthR
     if (!tripId || req.body?.tripId !== tripId) {
       return res.status(400).json({ error: { code: 'trip_id_mismatch', message: 'Path and payload trip IDs must match.' } });
     }
-    const result = await telemetryChunkService.processTelemetryChunk(req.userId!, req.body);
+    const result = await telemetryChunkService.processTelemetryChunk(req.userId!, req.body, req.platform ?? 'ANDROID');
     return res.status(200).json(result);
   } catch (err: any) {
+    if (err instanceof TripPlatformConflictError) {
+      return res.status(409).json({ error: { code: err.code, message: err.message } });
+    }
     if (err instanceof telemetryChunkService.TelemetryChunkError) {
       return res.status(err.status).json({ error: { code: err.code, message: err.message } });
     }
@@ -344,7 +417,7 @@ router.post('/trips/:tripId/complete', authMiddleware, async (req: AuthRequest, 
   try {
     const tripId = req.params.tripId as string;
     if (!tripId) throw new Error('tripId is required');
-    const result = await tripService.completeTrip(tripId, req.userId!);
+    const result = await tripService.completeTrip(tripId, req.userId!, req.platform ?? 'ANDROID');
     res.json(result);
   } catch (err: any) {
     const needsGpsSchemaUpgrade = String(err?.message || '').startsWith('GPS_FIX_TIMESTAMP_REQUIRED');
@@ -360,12 +433,13 @@ router.post('/trips/:tripId/complete', authMiddleware, async (req: AuthRequest, 
       stage: typeof source.tripFinalizationStage === 'string' ? source.tripFinalizationStage : 'unknown',
       ...safe,
     });
-    return res.status(needsGpsSchemaUpgrade ? 409 : 500).json({
+    const status = needsGpsSchemaUpgrade ? 409 : Number.isInteger(err?.status) ? err.status : 500;
+    return res.status(status).json({
       error: {
-        code: needsGpsSchemaUpgrade ? 'gps_fix_timestamp_required' : 'trip_finalization_failed',
+        code: needsGpsSchemaUpgrade ? 'gps_fix_timestamp_required' : status === 409 ? 'trip_platform_conflict' : 'trip_finalization_failed',
         message: needsGpsSchemaUpgrade
           ? 'This older journey is missing required GPS-fix timestamps. Keep the record and record a new journey on the current app.'
-          : 'The server could not save this journey verification result. The local journey is safe; retry sync after the service recovers.',
+          : status === 409 ? err.message : 'The server could not save this journey verification result. The local journey is safe; retry sync after the service recovers.',
       },
       ...(needsGpsSchemaUpgrade ? { minimumAppVersion: '2.7.0-beta.4.4' } : {}),
       requestId,
@@ -377,7 +451,7 @@ router.post('/trips/:tripId/reverify', authMiddleware, async (req: AuthRequest, 
   try {
     const tripId = req.params.tripId as string;
     if (!tripId) return res.status(400).json({ error: { code: 'invalid_trip_id', message: 'tripId is required.' } });
-    const result = await tripService.reverifyRejectedTrip(tripId, req.userId!);
+    const result = await tripService.reverifyRejectedTrip(tripId, req.userId!, req.platform ?? 'ANDROID');
     return res.json(result);
   } catch (error: any) {
     const status = Number.isInteger(error?.status) ? error.status : 500;
