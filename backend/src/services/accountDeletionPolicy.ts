@@ -25,6 +25,7 @@ export function isActiveAdminMembership(status: unknown): boolean {
 
 /** Suspended users may still submit a signed, authenticated account deletion request. */
 export function isAccountDeletionRequest(method: unknown, path: unknown): boolean {
+  const pathname = String(path ?? '').split('?')[0];
   return String(method ?? '').toUpperCase() === 'POST' &&
-    String(path ?? '').split('?')[0].replace(/\\/+$/, '') === '/account/delete';
+    pathname === '/account/delete';
 }
