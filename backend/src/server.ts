@@ -9,7 +9,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import db from './db/knex.js';
 import v1Router from './api/v1.js';
 import { internalAdminRouter } from './api/internalAdmin.js';
-import { verifyToken, sessionPlatformMatchesToken } from './auth/authService.js';
+import { verifyToken, sessionPlatformMatchesToken, type MobilePlatform } from './auth/authService.js';
 import { updateLiveTrip, endLiveTrip } from './sync/liveStore.js';
 
 dotenv.config();
@@ -229,20 +229,26 @@ server.on('upgrade', async (request, socket, head) => {
     }
 
     wss.handleUpgrade(request, socket, head, (ws) => {
-      wss.emit('connection', ws, request, tripId, decoded.userId);
+      wss.emit('connection', ws, request, tripId, decoded.userId, decoded.platform);
     });
   } else {
     socket.destroy();
   }
 });
 
-wss.on('connection', (ws: WebSocket, _request: any, tripId: string, userId: string) => {
+wss.on('connection', (
+  ws: WebSocket,
+  _request: any,
+  tripId: string,
+  userId: string,
+  platform: MobilePlatform,
+) => {
   console.log(`Live stream connected: Trip ${tripId} by User ${userId}`);
 
   ws.on('message', (data) => {
     try {
       const frame = JSON.parse(data.toString());
-      updateLiveTrip(tripId, userId, frame);
+      updateLiveTrip(tripId, userId, frame, platform);
     } catch (err) {
       console.error('Invalid live frame', err);
     }

@@ -1,6 +1,9 @@
+import { assertLiveTripWriterMatches, type TripSourcePlatform } from '../services/tripPlatformGuard.js';
+
 interface LiveTripState {
   tripId: string;
   userId: string;
+  platform: TripSourcePlatform;
   latestFrame: any;
   lastUpdate: number;
   status: 'LIVE' | 'OFFLINE';
@@ -8,10 +11,17 @@ interface LiveTripState {
 
 const liveTrips = new Map<string, LiveTripState>();
 
-export function updateLiveTrip(tripId: string, userId: string, frame: any) {
+export function updateLiveTrip(
+  tripId: string,
+  userId: string,
+  frame: any,
+  platform: TripSourcePlatform = 'ANDROID',
+) {
+  assertLiveTripWriterMatches(liveTrips.get(tripId), userId, platform);
   liveTrips.set(tripId, {
     tripId,
     userId,
+    platform,
     latestFrame: frame,
     lastUpdate: Date.now(),
     status: 'LIVE'

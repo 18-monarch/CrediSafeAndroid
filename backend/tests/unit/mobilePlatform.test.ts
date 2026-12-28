@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AuthError, normalizeMobilePlatform, sessionPlatformMatchesToken } from '../../src/auth/authService.js';
+import { assertLiveTripWriterMatches, LiveTripAccessError } from '../../src/services/tripPlatformGuard.js';
 
 test('legacy clients without a platform remain Android', () => {
   assert.equal(normalizeMobilePlatform(undefined), 'ANDROID');
@@ -29,4 +30,29 @@ test('signed token platform must match the durable refresh session', () => {
   assert.equal(sessionPlatformMatchesToken('IOS', 'ANDROID'), false);
   assert.equal(sessionPlatformMatchesToken('ANDROID', 'IOS'), false);
   assert.equal(sessionPlatformMatchesToken('WEB', 'ANDROID'), false);
+});
+
+test('live stream updates stay bound to the original owner and platform', () => {
+  assert.doesNotThrow(() => assertLiveTripWriterMatches(undefined, 'user-1', 'IOS'));
+  assert.doesNotThrow(() => assertLiveTripWriterMatches(
+    { userId: 'user-1', platform: 'IOS' },
+    'user-1',
+    'IOS',
+  ));
+  assert.throws(
+    () => assertLiveTripWriterMatches(
+      { userId: 'user-1', platform: 'ANDROID' },
+      'user-1',
+      'IOS',
+    ),
+    (error: unknown) => error instanceof LiveTripAccessError && error.status === 409,
+  );
+  assert.throws(
+    () => assertLiveTripWriterMatches(
+      { userId: 'other-user', platform: 'IOS' },
+      'user-1',
+      'IOS',
+    ),
+    (error: unknown) => error instanceof LiveTripAccessError && error.status === 404,
+  );
 });

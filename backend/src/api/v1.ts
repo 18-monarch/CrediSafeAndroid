@@ -15,6 +15,7 @@ import { normalizeAndroidAppStatus } from '../services/androidAppStatus.js';
 import { TripPlatformConflictError } from '../services/tripPlatformGuard.js';
 
 import { getLiveTrips, updateLiveTrip } from '../sync/liveStore.js';
+import { LiveTripAccessError } from '../services/tripPlatformGuard.js';
 
 const router = Router();
 router.use('/web', webPlatformRouter);
@@ -310,9 +311,12 @@ router.post('/live/trips/:tripId/frames', authMiddleware, async (req: AuthReques
   try {
     const tripId = req.params.tripId as string;
     if (!tripId) throw new Error('tripId is required');
-    await updateLiveTrip(tripId, req.userId!, req.body);
+    await updateLiveTrip(tripId, req.userId!, req.body, req.platform ?? 'ANDROID');
     res.json({ success: true });
   } catch (err: any) {
+    if (err instanceof LiveTripAccessError) {
+      return res.status(err.status).json({ error: { code: err.code, message: err.message } });
+    }
     res.status(500).json({ error: { code: 'server_error', message: err.message } });
   }
 });
