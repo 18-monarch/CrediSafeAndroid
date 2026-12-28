@@ -1,5 +1,5 @@
 import { type Request, type Response, type NextFunction } from 'express';
-import { verifyToken, type MobilePlatform } from '../auth/authService.js';
+import { verifyToken, sessionPlatformMatchesToken, type MobilePlatform } from '../auth/authService.js';
 import db from '../db/knex.js';
 
 export interface AuthRequest extends Request {
@@ -63,8 +63,7 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
         .whereNull('revoked_at')
         .where('expires_at', '>', new Date())
         .first();
-      const sessionPlatform = String(session?.platform ?? 'ANDROID').toUpperCase();
-      if (!session || sessionPlatform !== decoded.platform) {
+      if (!session || !sessionPlatformMatchesToken(session.platform, decoded.platform)) {
         return res.status(401).json({
           error: { code: 'session_revoked', message: 'Your session has expired or been revoked. Please sign in again.' },
         });

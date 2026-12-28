@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AuthError, normalizeMobilePlatform } from '../../src/auth/authService.js';
+import { AuthError, normalizeMobilePlatform, sessionPlatformMatchesToken } from '../../src/auth/authService.js';
 
 test('legacy clients without a platform remain Android', () => {
   assert.equal(normalizeMobilePlatform(undefined), 'ANDROID');
@@ -20,4 +20,13 @@ test('unknown platforms are rejected rather than silently trusted', () => {
       error.status === 400 &&
       error.code === 'invalid_platform',
   );
+});
+
+test('signed token platform must match the durable refresh session', () => {
+  assert.equal(sessionPlatformMatchesToken('ANDROID', 'ANDROID'), true);
+  assert.equal(sessionPlatformMatchesToken('IOS', 'IOS'), true);
+  assert.equal(sessionPlatformMatchesToken(undefined, 'ANDROID'), true);
+  assert.equal(sessionPlatformMatchesToken('IOS', 'ANDROID'), false);
+  assert.equal(sessionPlatformMatchesToken('ANDROID', 'IOS'), false);
+  assert.equal(sessionPlatformMatchesToken('WEB', 'ANDROID'), false);
 });

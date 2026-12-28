@@ -9,7 +9,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import db from './db/knex.js';
 import v1Router from './api/v1.js';
 import { internalAdminRouter } from './api/internalAdmin.js';
-import { verifyToken } from './auth/authService.js';
+import { verifyToken, sessionPlatformMatchesToken } from './auth/authService.js';
 import { updateLiveTrip, endLiveTrip } from './sync/liveStore.js';
 
 dotenv.config();
@@ -211,12 +211,12 @@ server.on('upgrade', async (request, socket, head) => {
       }
       if (decoded.sessionId) {
         const activeSession = await db('auth_refresh_sessions')
-          .select('id')
+          .select('id', 'platform')
           .where({ id: decoded.sessionId, user_id: decoded.userId })
           .whereNull('revoked_at')
           .where('expires_at', '>', new Date())
           .first();
-        if (!activeSession) {
+        if (!activeSession || !sessionPlatformMatchesToken(activeSession.platform, decoded.platform)) {
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
           socket.destroy();
           return;

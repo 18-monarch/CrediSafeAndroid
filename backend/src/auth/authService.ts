@@ -35,6 +35,18 @@ export function normalizeMobilePlatform(value: unknown): MobilePlatform {
   throw new AuthError(400, 'invalid_platform', 'Unsupported mobile platform.');
 }
 
+/** Ensure every authenticated transport binds the signed token to its session row. */
+export function sessionPlatformMatchesToken(
+  sessionPlatform: unknown,
+  tokenPlatform: MobilePlatform,
+): boolean {
+  try {
+    return normalizeMobilePlatform(sessionPlatform) === tokenPlatform;
+  } catch {
+    return false;
+  }
+}
+
 function signingSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret || secret.length < 32) {
