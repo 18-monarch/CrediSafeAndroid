@@ -58,7 +58,11 @@ function oneOf(value: any, allowed: readonly string[], fallback: string): string
 }
 
 
-export async function createOrUpdateTrip(userId: string, data: CreateTripRequest) {
+export async function createOrUpdateTrip(
+  userId: string,
+  data: CreateTripRequest,
+  sourcePlatform: 'ANDROID' | 'IOS' = 'ANDROID',
+) {
   if (!isUuid(data.tripId)) throw new Error('A valid tripId is required');
   if (!Number.isFinite(data.startedAt) || data.startedAt <= 0) throw new Error('startedAt is invalid');
   if (data.endedAt != null && (!Number.isFinite(data.endedAt) || data.endedAt < data.startedAt)) {
@@ -68,6 +72,15 @@ export async function createOrUpdateTrip(userId: string, data: CreateTripRequest
   const existing = await db('trips').where({ id: data.tripId }).first();
   if (existing && existing.user_id !== userId) {
     throw new Error('Unauthorized: Trip ownership mismatch');
+  }
+  if (
+    existing &&
+    String(existing.source_platform ?? 'ANDROID').toUpperCase() !== sourcePlatform
+  ) {
+    throw Object.assign(
+      new Error('Trip platform does not match the authenticated session.'),
+      { status: 409 },
+    );
   }
   if (existing?.status === 'VALIDATED' || existing?.status === 'REJECTED') {
     return { success: true, message: 'Trip already finalized' };
@@ -82,6 +95,7 @@ export async function createOrUpdateTrip(userId: string, data: CreateTripRequest
   const tripData: any = {
     id: data.tripId,
     user_id: userId,
+    source_platform: sourcePlatform,
     vehicle_id: verifiedVehicleId,
     started_at: new Date(data.startedAt).toISOString(),
     ended_at: data.endedAt ? new Date(data.endedAt).toISOString() : null,
@@ -175,6 +189,27 @@ export async function completeTrip(tripId: string, userId: string) {
       .first();
 
     if (!trip) throw new Error('Trip not found or unauthorized');
+
+    // Server-side kill switch: iOS evidence remains non-reward-bearing until an
+    // independently calibrated iOS verification ruleset is deployed and enabled.
+    // This guard protects production even if a client-side beta flag is changed.
+    if (String(trip.source_platform ?? 'ANDROID').toUpperCase() === 'IOS') {
+      return {
+        success: true,
+        status: 'SERVER_PENDING',
+        tripId,
+        rulesetVersion: 'IOS_VALIDATION_DISABLED',
+        authoritativeXp: 0,
+        authoritativePoints: 0,
+        authoritativeSafetyScore: null,
+        authoritativeDistanceM: null,
+        authoritativeDurationMs: null,
+        eligible: false,
+        eligibilityReason: 'iOS evidence was received. Server-side iOS validation and rewards are not enabled until physical-device calibration and release acceptance are complete.',
+        breakdown: [],
+        alreadyFinalized: false,
+      };
+    }
 
     finalizationStage = 'lock_user';
     const user = await trx('users')
@@ -463,6 +498,12 @@ export async function reverifyRejectedTrip(tripId: string, userId: string) {
       .forUpdate()
       .first();
     if (!trip) throw Object.assign(new Error('Journey not found or unauthorized.'), { status: 404 });
+    if (String(trip.source_platform ?? 'ANDROID').toUpperCase() === 'IOS') {
+      throw Object.assign(
+        new Error('iOS journeys cannot be reverified until the iOS validation ruleset is enabled.'),
+        { status: 409 },
+      );
+    }
 
     if (trip.status === 'VALIDATED') return;
     if (trip.status === 'REJECTED') {
