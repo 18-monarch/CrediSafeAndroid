@@ -22,6 +22,19 @@ export class AuthError extends Error {
   }
 }
 
+export type MobilePlatform = 'ANDROID' | 'IOS';
+
+/**
+ * Platform is selected at authentication and persisted with the server session.
+ * Omitted values retain the legacy Android behaviour for existing clients.
+ */
+export function normalizeMobilePlatform(value: unknown): MobilePlatform {
+  if (value == null || value === '') return 'ANDROID';
+  const platform = String(value).trim().toUpperCase();
+  if (platform === 'ANDROID' || platform === 'IOS') return platform;
+  throw new AuthError(400, 'invalid_platform', 'Unsupported mobile platform.');
+}
+
 function signingSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret || secret.length < 32) {
@@ -38,9 +51,14 @@ function makeRefreshToken(): string {
   return randomBytes(32).toString('base64url');
 }
 
-function issueToken(userId: string, sessionId: string, sessionVersion: number) {
+function issueToken(
+  userId: string,
+  sessionId: string,
+  sessionVersion: number,
+  platform: MobilePlatform,
+) {
   const accessToken = jwt.sign(
-    { userId, sessionId, sessionVersion },
+    { userId, sessionId, sessionVersion, platform },
     signingSecret(),
     {
       algorithm: 'HS256',
@@ -53,18 +71,19 @@ function issueToken(userId: string, sessionId: string, sessionVersion: number) {
   return { accessToken, expiresIn: TOKEN_TTL_SECONDS, userId };
 }
 
-async function issueSession(userId: string, deviceId: string) {
+async function issueSession(userId: string, deviceId: string, platform: MobilePlatform) {
   // Bind both access and refresh credentials to one server-side session record.
   // The session version supports immediate revocation of legacy access JWTs too.
   const account = await db('users').select('session_version').where({ id: userId }).first();
   if (!account) throw new Error('Cannot create a session for a missing account.');
   const sessionId = randomUUID();
-  const access = issueToken(userId, sessionId, Number(account.session_version ?? 0));
+  const access = issueToken(userId, sessionId, Number(account.session_version ?? 0), platform);
   const refreshToken = makeRefreshToken();
   await db('auth_refresh_sessions').insert({
     id: sessionId,
     user_id: userId,
     device_id: deviceId,
+    platform,
     token_hash: hashRefreshToken(refreshToken),
     expires_at: new Date(Date.now() + REFRESH_TTL_SECONDS * 1000),
   });
@@ -101,7 +120,8 @@ export async function refreshSession(deviceId: string, refreshToken: string) {
 
     // If signing configuration is invalid, issueToken throws and this transaction
     // rolls back without consuming the current refresh token.
-    const access = issueToken(session.user_id, session.id, Number(account.session_version ?? 0));
+    const platform = normalizeMobilePlatform(session.platform);
+    const access = issueToken(session.user_id, session.id, Number(account.session_version ?? 0), platform);
     const nextToken = makeRefreshToken();
     await trx('auth_refresh_sessions').where({ id: session.id }).update({
       token_hash: hashRefreshToken(nextToken),
@@ -193,17 +213,19 @@ export async function createSession(
   rawEmail?: string,
   rawPassword?: string,
   rawName?: string,
+  rawPlatform?: unknown,
 ) {
   if (!isUuid(deviceId)) {
     throw new AuthError(400, 'invalid_device', 'A valid device identifier is required.');
   }
 
+  const platform = normalizeMobilePlatform(rawPlatform);
   const email = cleanEmail(rawEmail);
   const name = rawName?.trim().slice(0, 80) || null;
 
   if (!email) {
     const guest = await findGuestOrCreate(deviceId);
-    return issueSession(guest.id, deviceId);
+    return issueSession(guest.id, deviceId, platform);
   }
 
   const password = requirePassword(rawPassword);
@@ -242,7 +264,7 @@ export async function createSession(
       if (!user) throw new Error('Account lookup failed after legacy password setup.');
     }
 
-    return issueSession(user.id, deviceId);
+    return issueSession(user.id, deviceId, platform);
   }
 
   // A name is required to create an account; login never silently signs up.
@@ -317,11 +339,22 @@ export async function createSession(
 
 export function verifyToken(token: string) {
   try {
-    return jwt.verify(token, signingSecret(), {
+    const decoded = jwt.verify(token, signingSecret(), {
       algorithms: ['HS256'],
       issuer: 'credisafe-api',
       audience: 'credisafe-android',
-    }) as { userId: string; sub: string; sessionId?: string; sessionVersion?: number };
+    }) as {
+      userId: string;
+      sub: string;
+      sessionId?: string;
+      sessionVersion?: number;
+      platform?: string;
+    };
+    // Existing Android tokens predate the platform claim; preserve them as Android.
+    return {
+      ...decoded,
+      platform: decoded.platform === 'IOS' ? 'IOS' : 'ANDROID',
+    };
   } catch {
     return null;
   }
