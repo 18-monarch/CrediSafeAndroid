@@ -21,9 +21,9 @@ router.use('/web', webPlatformRouter);
 // 1. Auth
 router.post('/auth/session', async (req, res) => {
   try {
-    const { deviceId, email, password, name } = req.body || {};
+    const { deviceId, email, password, name, platform } = req.body || {};
     if (!deviceId) return res.status(400).json({ error: { code: 'invalid_request', message: 'deviceId is required' } });
-    const session = await createSession(deviceId as string, email as string, password as string, name as string);
+    const session = await createSession(deviceId as string, email as string, password as string, name as string, platform);
     res.json(session);
   } catch (err: any) {
     if (err instanceof AuthError) {
@@ -97,6 +97,11 @@ router.get('/config', authMiddleware, async (_req: AuthRequest, res) => {
 
 // Record the installed Android build when the authenticated app checks its account status.
 router.post('/account/app-status', authMiddleware, async (req: AuthRequest, res) => {
+  if (req.platform !== 'ANDROID') {
+    return res.status(403).json({
+      error: { code: 'platform_not_supported', message: 'This app-status endpoint is reserved for Android clients.' },
+    });
+  }
   const appStatus = normalizeAndroidAppStatus(req.body);
   if (!appStatus) {
     return res.status(422).json({
@@ -142,7 +147,10 @@ router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
   try {
     const userId = req.userId!;
     const account = await db('users')
-      .select('id', 'name', 'email', 'account_type', 'account_status', 'created_at')
+      .select(
+        'id', 'name', 'email', 'account_type', 'account_status', 'created_at',
+        'total_xp', 'total_points', 'current_level',
+      )
       .where({ id: userId })
       .first();
     if (!account) {
@@ -151,13 +159,22 @@ router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
       });
     }
 
-    const link = await db('web_account_links')
-      .select('linked_at', 'imported_vehicle_count')
-      .where({ android_user_id: userId, status: 'ACTIVE' })
-      .first();
+    const [link, verifiedCount] = await Promise.all([
+      db('web_account_links')
+        .select('linked_at', 'imported_vehicle_count')
+        .where({ android_user_id: userId, status: 'ACTIVE' })
+        .first(),
+      db('trips')
+        .where({ user_id: userId, status: 'VALIDATED' })
+        .count({ count: '*' })
+        .first(),
+    ]);
 
     res.set('Cache-Control', 'private, no-store');
-    return res.json(buildAccountStatusPayload(account, link ?? null));
+    return res.json(buildAccountStatusPayload({
+      ...account,
+      verified_trip_count: verifiedCount?.count ?? 0,
+    }, link ?? null));
   } catch {
     return res.status(503).json({
       error: { code: 'account_status_unavailable', message: 'Account status is temporarily unavailable.' },
@@ -246,7 +263,7 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
           user_id: req.userId!,
           ...values,
           verification_status: 'UNVERIFIED',
-          source_platform: 'ANDROID',
+          source_platform: req.platform ?? 'ANDROID',
         });
       }
     });
@@ -270,10 +287,20 @@ router.post('/vehicles', authMiddleware, async (req: AuthRequest, res) => {
 // 2. Trips
 router.post('/trips', authMiddleware, async (req: AuthRequest, res) => {
   try {
-    const result = await tripService.createOrUpdateTrip(req.userId!, req.body);
+    const result = await tripService.createOrUpdateTrip(
+      req.userId!,
+      req.body,
+      req.platform ?? 'ANDROID',
+    );
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return res.status(status).json({
+      error: {
+        code: status === 409 ? 'trip_platform_conflict' : 'server_error',
+        message: status === 409 ? 'This journey belongs to a different authenticated platform.' : err.message,
+      },
+    });
   }
 });
 
