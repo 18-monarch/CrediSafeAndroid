@@ -2,26 +2,13 @@ import bcrypt from 'bcryptjs';
 import db from '../db/knex.js';
 import { endLiveTrip } from '../sync/liveStore.js';
 
-export class AccountDeletionError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'AccountDeletionError';
-  }
-}
+import {
+  AccountDeletionError,
+  isActiveAdminMembership,
+  validateAccountDeletionConfirmation,
+} from './accountDeletionPolicy.js';
 
-export function validateAccountDeletionConfirmation(value: unknown): void {
-  if (value !== 'DELETE') {
-    throw new AccountDeletionError(
-      422,
-      'account_deletion_confirmation_required',
-      'Type DELETE to confirm permanent account deletion.',
-    );
-  }
-}
+export { AccountDeletionError } from './accountDeletionPolicy.js';
 
 export async function deleteAccount(
   userId: string,
@@ -54,7 +41,7 @@ export async function deleteAccount(
       .select('role', 'status')
       .where({ user_id: userId })
       .first();
-    if (adminMembership?.status === 'ACTIVE') {
+    if (isActiveAdminMembership(adminMembership?.status)) {
       throw new AccountDeletionError(
         409,
         'admin_account_deletion_blocked',
