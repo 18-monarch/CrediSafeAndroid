@@ -1,5 +1,6 @@
 import db from '../db/knex.js';
 import { endLiveTrip } from '../sync/liveStore.js';
+import { assertTripPlatformMatchesSession, type TripSourcePlatform } from './tripPlatformGuard.js';
 import { validate as isUuid } from 'uuid';
 import {
   XP_RULESET_V2,
@@ -73,15 +74,7 @@ export async function createOrUpdateTrip(
   if (existing && existing.user_id !== userId) {
     throw new Error('Unauthorized: Trip ownership mismatch');
   }
-  if (
-    existing &&
-    String(existing.source_platform ?? 'ANDROID').toUpperCase() !== sourcePlatform
-  ) {
-    throw Object.assign(
-      new Error('Trip platform does not match the authenticated session.'),
-      { status: 409 },
-    );
-  }
+  if (existing) assertTripPlatformMatchesSession(existing.source_platform, sourcePlatform);
   if (existing?.status === 'VALIDATED' || existing?.status === 'REJECTED') {
     return { success: true, message: 'Trip already finalized' };
   }
@@ -143,10 +136,16 @@ export async function createOrUpdateTrip(
   return { success: true, message: existing ? 'Trip updated' : 'Trip created' };
 }
 
-export async function uploadEvents(tripId: string, userId: string, events: any[]) {
+export async function uploadEvents(
+  tripId: string,
+  userId: string,
+  events: any[],
+  sourcePlatform: TripSourcePlatform = 'ANDROID',
+) {
   if (!Array.isArray(events) || events.length > 5000) throw new Error('Invalid event batch');
   const trip = await db('trips').where({ id: tripId, user_id: userId }).first();
   if (!trip) throw new Error('Trip not found or unauthorized');
+  assertTripPlatformMatchesSession(trip.source_platform, sourcePlatform);
 
   const allowedTypes = ['OVERSPEED_MINOR', 'OVERSPEED_MAJOR', 'HARSH_BRAKING', 'HARSH_ACCELERATION', 'AGGRESSIVE_CORNERING', 'GPS_ANOMALY', 'TELEMETRY_ANOMALY'];
   const allowedSeverity = ['LOW', 'MEDIUM', 'HIGH'];
@@ -178,7 +177,11 @@ export async function uploadEvents(tripId: string, userId: string, events: any[]
   }
 }
 
-export async function completeTrip(tripId: string, userId: string) {
+export async function completeTrip(
+  tripId: string,
+  userId: string,
+  sourcePlatform: TripSourcePlatform = 'ANDROID',
+) {
   let finalizationStage = 'lock_trip';
   let result: any;
   try {
@@ -189,11 +192,12 @@ export async function completeTrip(tripId: string, userId: string) {
       .first();
 
     if (!trip) throw new Error('Trip not found or unauthorized');
+    assertTripPlatformMatchesSession(trip.source_platform, sourcePlatform);
 
     // Server-side kill switch: iOS evidence remains non-reward-bearing until an
     // independently calibrated iOS verification ruleset is deployed and enabled.
     // This guard protects production even if a client-side beta flag is changed.
-    if (String(trip.source_platform ?? 'ANDROID').toUpperCase() === 'IOS') {
+    if (sourcePlatform === 'IOS') {
       return {
         success: true,
         status: 'SERVER_PENDING',
@@ -489,7 +493,11 @@ export async function completeTrip(tripId: string, userId: string) {
   return result;
 }
 
-export async function reverifyRejectedTrip(tripId: string, userId: string) {
+export async function reverifyRejectedTrip(
+  tripId: string,
+  userId: string,
+  sourcePlatform: TripSourcePlatform = 'ANDROID',
+) {
   // Lock and inspect the trip before changing state. Only an older, unawarded
   // rejection may be re-evaluated under the updated GPS ruleset.
   await db.transaction(async trx => {
@@ -498,7 +506,8 @@ export async function reverifyRejectedTrip(tripId: string, userId: string) {
       .forUpdate()
       .first();
     if (!trip) throw Object.assign(new Error('Journey not found or unauthorized.'), { status: 404 });
-    if (String(trip.source_platform ?? 'ANDROID').toUpperCase() === 'IOS') {
+    assertTripPlatformMatchesSession(trip.source_platform, sourcePlatform);
+    if (sourcePlatform === 'IOS') {
       throw Object.assign(
         new Error('iOS journeys cannot be reverified until the iOS validation ruleset is enabled.'),
         { status: 409 },
@@ -533,7 +542,7 @@ export async function reverifyRejectedTrip(tripId: string, userId: string) {
     }
   });
 
-  return completeTrip(tripId, userId);
+  return completeTrip(tripId, userId, sourcePlatform);
 }
 
 

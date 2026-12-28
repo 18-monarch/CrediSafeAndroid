@@ -12,6 +12,7 @@ import { issueRoadLimitProof } from '../services/roadLimitProof.js';
 import webPlatformRouter from './webPlatform.js';
 import { buildAccountStatusPayload } from '../services/accountStatusService.js';
 import { normalizeAndroidAppStatus } from '../services/androidAppStatus.js';
+import { TripPlatformConflictError } from '../services/tripPlatformGuard.js';
 
 import { getLiveTrips, updateLiveTrip } from '../sync/liveStore.js';
 
@@ -320,10 +321,11 @@ router.post('/trips/:tripId/events', authMiddleware, async (req: AuthRequest, re
   try {
     const tripId = req.params.tripId as string;
     if (!tripId) throw new Error('tripId is required');
-    await tripService.uploadEvents(tripId, req.userId!, req.body);
+    await tripService.uploadEvents(tripId, req.userId!, req.body, req.platform ?? 'ANDROID');
     res.json({ success: true, message: 'Events uploaded' });
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return res.status(status).json({ error: { code: status === 409 ? 'trip_platform_conflict' : 'server_error', message: err.message } });
   }
 });
 
@@ -333,10 +335,11 @@ router.post('/trips/:tripId/telemetry', authMiddleware, async (req: AuthRequest,
     if (!tripId || req.body?.tripId !== tripId) {
       return res.status(400).json({ error: { code: 'trip_id_mismatch', message: 'Path and payload trip IDs must match.' } });
     }
-    const result = await telemetryService.processTelemetry(req.userId!, req.body);
+    const result = await telemetryService.processTelemetry(req.userId!, req.body, req.platform ?? 'ANDROID');
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'server_error', message: err.message } });
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return res.status(status).json({ error: { code: status === 409 ? 'trip_platform_conflict' : 'server_error', message: err.message } });
   }
 });
 
@@ -346,9 +349,12 @@ router.post('/trips/:tripId/telemetry/chunks', authMiddleware, async (req: AuthR
     if (!tripId || req.body?.tripId !== tripId) {
       return res.status(400).json({ error: { code: 'trip_id_mismatch', message: 'Path and payload trip IDs must match.' } });
     }
-    const result = await telemetryChunkService.processTelemetryChunk(req.userId!, req.body);
+    const result = await telemetryChunkService.processTelemetryChunk(req.userId!, req.body, req.platform ?? 'ANDROID');
     return res.status(200).json(result);
   } catch (err: any) {
+    if (err instanceof TripPlatformConflictError) {
+      return res.status(409).json({ error: { code: err.code, message: err.message } });
+    }
     if (err instanceof telemetryChunkService.TelemetryChunkError) {
       return res.status(err.status).json({ error: { code: err.code, message: err.message } });
     }
@@ -371,7 +377,7 @@ router.post('/trips/:tripId/complete', authMiddleware, async (req: AuthRequest, 
   try {
     const tripId = req.params.tripId as string;
     if (!tripId) throw new Error('tripId is required');
-    const result = await tripService.completeTrip(tripId, req.userId!);
+    const result = await tripService.completeTrip(tripId, req.userId!, req.platform ?? 'ANDROID');
     res.json(result);
   } catch (err: any) {
     const needsGpsSchemaUpgrade = String(err?.message || '').startsWith('GPS_FIX_TIMESTAMP_REQUIRED');
@@ -387,12 +393,13 @@ router.post('/trips/:tripId/complete', authMiddleware, async (req: AuthRequest, 
       stage: typeof source.tripFinalizationStage === 'string' ? source.tripFinalizationStage : 'unknown',
       ...safe,
     });
-    return res.status(needsGpsSchemaUpgrade ? 409 : 500).json({
+    const status = needsGpsSchemaUpgrade ? 409 : Number.isInteger(err?.status) ? err.status : 500;
+    return res.status(status).json({
       error: {
-        code: needsGpsSchemaUpgrade ? 'gps_fix_timestamp_required' : 'trip_finalization_failed',
+        code: needsGpsSchemaUpgrade ? 'gps_fix_timestamp_required' : status === 409 ? 'trip_platform_conflict' : 'trip_finalization_failed',
         message: needsGpsSchemaUpgrade
           ? 'This older journey is missing required GPS-fix timestamps. Keep the record and record a new journey on the current app.'
-          : 'The server could not save this journey verification result. The local journey is safe; retry sync after the service recovers.',
+          : status === 409 ? err.message : 'The server could not save this journey verification result. The local journey is safe; retry sync after the service recovers.',
       },
       ...(needsGpsSchemaUpgrade ? { minimumAppVersion: '2.7.0-beta.4.4' } : {}),
       requestId,
@@ -404,7 +411,7 @@ router.post('/trips/:tripId/reverify', authMiddleware, async (req: AuthRequest, 
   try {
     const tripId = req.params.tripId as string;
     if (!tripId) return res.status(400).json({ error: { code: 'invalid_trip_id', message: 'tripId is required.' } });
-    const result = await tripService.reverifyRejectedTrip(tripId, req.userId!);
+    const result = await tripService.reverifyRejectedTrip(tripId, req.userId!, req.platform ?? 'ANDROID');
     return res.json(result);
   } catch (error: any) {
     const status = Number.isInteger(error?.status) ? error.status : 500;
