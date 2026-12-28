@@ -12,6 +12,7 @@ import { issueRoadLimitProof } from '../services/roadLimitProof.js';
 import webPlatformRouter from './webPlatform.js';
 import { buildAccountStatusPayload } from '../services/accountStatusService.js';
 import { normalizeAndroidAppStatus } from '../services/androidAppStatus.js';
+import { deleteAccount, AccountDeletionError } from '../services/accountDeletionService.js';
 import { TripPlatformConflictError } from '../services/tripPlatformGuard.js';
 
 import { getLiveTrips, updateLiveTrip } from '../sync/liveStore.js';
@@ -145,6 +146,41 @@ router.post('/account/app-status', authMiddleware, async (req: AuthRequest, res)
 
 // Read-only identity and explicit website-link status for the authenticated Android account.
 // The user ID is always taken from the verified bearer token, never from query/body input.
+// Explicit self-service account deletion. Account ownership is derived only
+// from the authenticated bearer; the request body cannot select another user.
+router.post('/account/delete', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const result = await deleteAccount(
+      req.userId!,
+      req.body?.confirmation,
+      req.body?.password,
+    );
+    res.set('Cache-Control', 'no-store');
+    return res.json(result);
+  } catch (error: any) {
+    if (error instanceof AccountDeletionError) {
+      return res.status(error.status).json({
+        error: { code: error.code, message: error.message },
+      });
+    }
+    const requestId = randomUUID();
+    console.error('[account/delete] failed', {
+      requestId,
+      name: error instanceof Error ? error.name : typeof error,
+      code: typeof error?.code === 'string' ? error.code : undefined,
+      constraint: typeof error?.constraint === 'string' ? error.constraint : undefined,
+      table: typeof error?.table === 'string' ? error.table : undefined,
+    });
+    return res.status(503).json({
+      error: {
+        code: 'account_deletion_unavailable',
+        message: 'Account deletion could not be completed. No account data was intentionally removed; retry later or contact support.',
+      },
+      requestId,
+    });
+  }
+});
+
 router.get('/account/me', authMiddleware, async (req: AuthRequest, res) => {
   try {
     const userId = req.userId!;
