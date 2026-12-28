@@ -24,6 +24,8 @@ export class AuthError extends Error {
 
 export type MobilePlatform = 'ANDROID' | 'IOS';
 
+// Compatibility invariant: legacy Android tokens keep audience: 'credisafe-android'.
+// The verifier below accepts that audience alongside the new iOS mobile audience.
 export function mobileTokenAudience(platform: MobilePlatform): string {
   return platform === 'IOS' ? 'credisafe-mobile' : 'credisafe-android';
 }
